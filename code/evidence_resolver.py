@@ -82,13 +82,6 @@ def get_latest_outcome_reports(
     return latest
 
 
-def get_all_outcome_reports_for_delivery(
-    ctx: DatasetContext, delivery_id: str, as_of: str
-) -> list[OutcomeReportRecord]:
-    """Return latest snapshot <= as_of for each event of a single delivery."""
-    return list(get_latest_outcome_reports(ctx, [delivery_id], as_of).values())
-
-
 def get_latest_secondary_reports(
     ctx: DatasetContext, delivery_ids: list[str], as_of: str
 ) -> dict[tuple[str, str], SecondaryReportRecord]:

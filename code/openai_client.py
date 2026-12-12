@@ -1,4 +1,4 @@
-"""Reusable OpenAI SDK client with Pydantic structured outputs, caching, and safe fallback."""
+"""Reusable OpenAI SDK client with Pydantic structured outputs, caching, and $60 budget guard."""
 
 from __future__ import annotations
 
@@ -40,29 +40,64 @@ class CreativeExplanation(BaseModel):
 
 @dataclass
 class LLMUsageTracker:
-    """Honest runtime accounting of actual OpenAI API calls, tokens, cache hits, and fallbacks."""
+    """Honest runtime accounting of actual OpenAI API calls, tokens, spend guard, and fallbacks."""
 
     provider: str = "OpenAI"
     model_name: str = ""
+    hard_budget_usd: float = 2.0
+    protected_reserve_usd: float = 40.0
     calls_attempted: int = 0
     calls_succeeded: int = 0
     calls_fallback: int = 0
+    calls_skipped_selective: int = 0
     cache_hits: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
     total_tokens: int = 0
+    estimated_cost_usd: float = 0.0
     total_latency_s: float = 0.0
     understanding_calls: int = 0
     creative_calls: int = 0
     fallback_reasons: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def remaining_hard_budget_usd(self) -> float:
+        return max(0.0, round(self.hard_budget_usd - self.estimated_cost_usd, 6))
 
     def record_fallback(self, reason: str) -> None:
         self.calls_fallback += 1
         self.fallback_reasons[reason] = self.fallback_reasons.get(reason, 0) + 1
 
 
+def needs_llm_understanding(req: MarketingRequest) -> bool:
+    """Skip OpenAI on straightforward requests where objective and rules are already unambiguous."""
+    q = req.question.lower()
+    complex_markers = (
+        "propose",
+        "design",
+        "sketch",
+        "recommend a",
+        "test",
+        "experiment",
+        "comparison",
+        "a/b",
+        "timestamp",
+        "video",
+        "image",
+        "creative",
+        "peer",
+        "benchmark",
+        "reference extract",
+        "signed contribution",
+        "decide what can go live",
+        "placement approval requires",
+        "needs a brief",
+    )
+    return any(m in q for m in complex_markers)
+
+
 class OpenAIClient:
-    """Reusable wrapper around official OpenAI Python SDK with strict Pydantic & grounding checks."""
+    """Reusable wrapper around official OpenAI Python SDK with strict Pydantic, grounding & $60 budget guard."""
 
     def __init__(
         self,
@@ -73,7 +108,12 @@ class OpenAIClient:
         self.config = config
         self._api_key_override = api_key
         self._client: Optional[OpenAI] = client
-        self.usage = LLMUsageTracker(provider=config.provider, model_name=config.model_name)
+        self.usage = LLMUsageTracker(
+            provider=config.provider,
+            model_name=config.model_name,
+            hard_budget_usd=config.hard_budget_usd,
+            protected_reserve_usd=config.protected_reserve_usd,
+        )
         self._understanding_cache: dict[tuple[Any, ...], RequestUnderstanding] = {}
         self._creative_cache: dict[tuple[str, ...], CreativeExplanation] = {}
         self._disabled_for_auth: bool = False
@@ -83,9 +123,13 @@ class OpenAIClient:
             return self._api_key_override.strip()
         return get_openai_api_key()
 
+    def budget_exhausted(self) -> bool:
+        """Return True if estimated spend reached the $2.00 cumulative cap (preserving $40 reserve)."""
+        return self.usage.estimated_cost_usd >= self.config.hard_budget_usd - 1e-9
+
     def is_available(self) -> bool:
-        """Check whether OpenAI inference is enabled, configured, and not auth-disabled."""
-        if not self.config.enable_llm or self._disabled_for_auth:
+        """Check whether OpenAI inference is enabled, configured, under $60 cap, and healthy."""
+        if not self.config.enable_llm or self._disabled_for_auth or self.budget_exhausted():
             return False
         if self._client is not None:
             return bool(self.config.model_name)
@@ -104,12 +148,9 @@ class OpenAIClient:
     def understand_request(
         self, req: MarketingRequest
     ) -> tuple[Optional[RequestUnderstanding], str, dict[str, int]]:
-        """Extract structured objective/actions/constraints via OpenAI, with strict validation & caching."""
+        """Extract structured objective/actions/constraints via OpenAI, with selective routing & caching."""
         if not self.config.enable_llm:
             return None, "deterministic_only", {}
-        if not self.is_available():
-            self.usage.record_fallback("openai_unavailable")
-            return None, "fallback_unavailable", {}
 
         cache_key = (
             req.objective,
@@ -122,13 +163,25 @@ class OpenAIClient:
             self.usage.cache_hits += 1
             return self._understanding_cache[cache_key], "openai_cached", {"cache_hit": 1}
 
+        if self.config.selective_llm and not needs_llm_understanding(req):
+            self.usage.calls_skipped_selective += 1
+            return None, "deterministic_fast_path", {}
+
+        if self.budget_exhausted():
+            self.usage.record_fallback("budget_guard_limit")
+            return None, "fallback_budget_limit", {}
+
+        if not self.is_available():
+            self.usage.record_fallback("openai_unavailable")
+            return None, "fallback_unavailable", {}
+
         client = self._ensure_client()
         prompt = (
             f"Objective={req.objective}; Budget=${req.budget_usd:g}; "
-            f"Limit={req.secondary_metric} {req.secondary_operator} {req.secondary_limit_pct:g}%. "
-            "Return extracted_objective matching Objective, 1 to 3 concise action verbs in requested_actions "
-            "(never empty), and a brief constraints_summary. Never invent metrics or budgets.\n"
-            f"Question: {req.question[:450]}"
+            f"Limit={req.secondary_metric}{req.secondary_operator}{req.secondary_limit_pct:g}%. "
+            "Return extracted_objective matching Objective, 1-3 short action verbs in requested_actions, "
+            "and a concise constraints_summary.\n"
+            f"Q: {req.question[:380]}"
         )
 
         self.usage.calls_attempted += 1
@@ -140,7 +193,7 @@ class OpenAIClient:
                 messages=[
                     {
                         "role": "system",
-                        "content": "You extract structured marketing request intent and constraints. Never invent numbers.",
+                        "content": "Extract structured marketing intent and constraints. Never invent numbers.",
                     },
                     {"role": "user", "content": prompt},
                 ],
@@ -190,9 +243,6 @@ class OpenAIClient:
             return None, "deterministic_only", {}
         if not creative_recs:
             return None, "skipped_no_creative", {}
-        if not self.is_available():
-            self.usage.record_fallback("openai_unavailable")
-            return None, "fallback_unavailable", {}
 
         rec0 = creative_recs[0]
         cache_key = (
@@ -206,11 +256,18 @@ class OpenAIClient:
             self.usage.cache_hits += 1
             return self._creative_cache[cache_key], "openai_cached", {"cache_hit": 1}
 
+        if self.budget_exhausted():
+            self.usage.record_fallback("budget_guard_limit")
+            return None, "fallback_budget_limit", {}
+
+        if not self.is_available():
+            self.usage.record_fallback("openai_unavailable")
+            return None, "fallback_unavailable", {}
+
         client = self._ensure_client()
         prompt = (
-            "Write a short, clear creative summary using ONLY these verified facts. "
-            "Do not add any new IDs, metrics, or numbers not present below:\n"
-            f"{verified_context[:420]}"
+            "Write a short creative summary using ONLY these verified facts (no new IDs or numbers):\n"
+            f"{verified_context[:340]}"
         )
         self.usage.calls_attempted += 1
         self.usage.creative_calls += 1
@@ -272,6 +329,11 @@ class OpenAIClient:
         self.usage.input_tokens += inp
         self.usage.output_tokens += out
         self.usage.total_tokens += tot
+        call_cost = (
+            (inp / 1_000_000.0) * self.config.input_cost_per_1m_usd
+            + (out / 1_000_000.0) * self.config.output_cost_per_1m_usd
+        )
+        self.usage.estimated_cost_usd += call_cost
         return {"input_tokens": inp, "output_tokens": out, "total_tokens": tot}
 
 
@@ -291,7 +353,7 @@ def _is_grounded_in_context(generated: str, allowed_context: str) -> bool:
 
 
 def deterministic_understanding_fallback(req: MarketingRequest) -> RequestUnderstanding:
-    """Safe deterministic fallback when OpenAI is unavailable or outputs invalid structure."""
+    """Safe deterministic fallback when OpenAI is skipped, capped, unavailable, or invalid."""
     q_l = req.question.lower()
     actions = ["allocate_budget"]
     if any(k in q_l for k in ["ab_test", "a/b", "comparison", "test", "experiment"]):

@@ -82,7 +82,9 @@ def run_pipeline(
             f"Processed {len(requests)} requests in {elapsed:.2f}s -> {output_csv} "
             f"(validation_errors={len(validation_errors)}, modes={dict(mode_counts)}, "
             f"openai_calls={llm_client.usage.calls_attempted}, cache_hits={llm_client.usage.cache_hits}, "
-            f"fallbacks={llm_client.usage.calls_fallback}, tokens={llm_client.usage.total_tokens})"
+            f"skipped_selective={llm_client.usage.calls_skipped_selective}, "
+            f"fallbacks={llm_client.usage.calls_fallback}, tokens={llm_client.usage.total_tokens}, "
+            f"est_cost=${llm_client.usage.estimated_cost_usd:.4f}/${llm_client.usage.hard_budget_usd:.2f})"
         )
         if validation_errors:
             for e in validation_errors[:20]:
@@ -106,7 +108,7 @@ def _write_usage_report(
     openai_assisted = mode_counts.get("openai_assisted", 0)
     det_fallback = mode_counts.get("deterministic_fallback", 0)
     det_only = mode_counts.get("deterministic_only", 0)
-    cost_label = "N/A (see OpenAI project billing)" if usage.calls_attempted > 0 else "$0.00"
+    cost_label = f"${usage.estimated_cost_usd:.4f} (ceiling: ${usage.hard_budget_usd:.2f}; protected reserve: ${usage.protected_reserve_usd:.2f})"
 
     content = f"""# Token Usage and Cost Report
 
@@ -116,26 +118,28 @@ def _write_usage_report(
 - **Requests Processed:** {n_requests}
 - **Execution Mode:** LangGraph workflow (`request_understanding` -> `evidence_retrieval` -> `performance_analysis` -> `decision` -> `creative_analysis` -> `experiment_analysis` -> `validation` with conditional `fallback`)
 - **Total Runtime:** {elapsed_s:.2f} seconds (LLM API latency: {usage.total_latency_s:.2f}s)
+- **API Budget Guard:** Hard application limit `${usage.hard_budget_usd:.2f}` (preserving `${usage.protected_reserve_usd:.2f}` reserve); estimated spend `${usage.estimated_cost_usd:.4f}`, remaining `${usage.remaining_hard_budget_usd:.4f}`
 
 ## Decision Path Breakdown
 
 | Decision Path | Request Count | Meaning |
 | --- | ---: | --- |
-| OpenAI-Assisted (`openai_assisted`) | {openai_assisted} | OpenAI extracted/verified request understanding (or creative explanation) backed by deterministic Python calculations |
-| Deterministic Fallback (`deterministic_fallback`) | {det_fallback} | OpenAI unavailable or model output rejected by Pydantic/grounding validation; handled by `fallback_node` |
-| Deterministic Only (`deterministic_only`) | {det_only} | Run executed with LLM disabled (`--no-llm` / `ORCHESTRATE_ENABLE_LLM=0`) |
+| OpenAI-Assisted (`openai_assisted`) | {openai_assisted} | OpenAI extracted/verified request understanding or creative explanation backed by deterministic Python calculations |
+| Deterministic Fallback (`deterministic_fallback`) | {det_fallback} | Handled smoothly via `fallback_node` on API timeout/error, budget guard, or invalid/ungrounded output |
+| Deterministic Fast Path / Only (`deterministic_only`) | {det_only} | Processed directly by deterministic engine (`--no-llm` or selective routing when AI adds no value) |
 
 ## Model Breakdown
 
-| Provider | Model Name | Calls Attempted | Calls Succeeded | Cache Hits | Fallbacks | Input Tokens | Output Tokens | Total Tokens | Avg Tokens / Request | Estimated Cost (USD) |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| {usage.provider} | `{usage.model_name or 'N/A'}` | {usage.calls_attempted} | {usage.calls_succeeded} | {usage.cache_hits} | {usage.calls_fallback} | {usage.input_tokens} | {usage.output_tokens} | {usage.total_tokens} | {avg_tokens:.2f} | {cost_label} |
+| Provider | Model Name | Calls Attempted | Calls Succeeded | Cache Hits | Selective Skips | Fallbacks | Input Tokens | Output Tokens | Total Tokens | Avg Tokens / Request | Estimated Cost (USD) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| {usage.provider} | `{usage.model_name or 'N/A'}` | {usage.calls_attempted} | {usage.calls_succeeded} | {usage.cache_hits} | {usage.calls_skipped_selective} | {usage.calls_fallback} | {usage.input_tokens} | {usage.output_tokens} | {usage.total_tokens} | {avg_tokens:.2f} | {cost_label} |
 
 ## Totals
 
 - **Total Model Calls Attempted:** {usage.calls_attempted} (request understanding: {usage.understanding_calls}, creative explanation: {usage.creative_calls})
 - **Total Model Calls Succeeded:** {usage.calls_succeeded}
 - **Cache Hits (identical requests/creatives reused):** {usage.cache_hits}
+- **Selective Skips (deterministic fast path):** {usage.calls_skipped_selective}
 - **Fallback Count:** {usage.calls_fallback} (reasons: {fallback_detail})
 - **Total Tokens:** {usage.total_tokens} (input: {usage.input_tokens}, output: {usage.output_tokens})
 - **Average Tokens per Request:** {avg_tokens:.2f}

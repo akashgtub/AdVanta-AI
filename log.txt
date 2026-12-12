@@ -98,3 +98,24 @@ Branch: main
 Worktree: main
 Parent Agent: none
 Files: .gitignore, .env.example, code/config.py, code/openai_client.py, code/graph_state.py, code/langgraph_agent.py, code/main.py, code/evaluation/main.py, code/requirements.txt, code/README.md, code/tests/test_openai_langgraph.py
+
+## [2026-12-12T21:35:00+05:30] Add $60 hard budget guard, selective routing, and code hygiene
+
+User Prompt:
+Enforce a $60 hard OpenAI application spending limit (preserving $40 reserve out of $100 API budget), minimize unnecessary API calls via selective routing and exact caching, perform final code hygiene cleanup, verify all quality gates and tests, and await explicit approval before running the 500-case OpenAI evaluation.
+
+Agent Response Summary:
+Added hard $60.00 application spending ceiling in code/config.py and pre-call budget guard in code/openai_client.py, selective LLM routing (needs_llm_understanding) with deterministic fast path, compact prompts, and max_completion_tokens=240 headroom for gpt-6.2-sol reasoning tokens. Cleaned up unused imports/variables across deterministic modules and Pillow deprecation warning. Verified 8/8 pytest pass and 37/37 sample pass (0 fallbacks, 22 OpenAI calls, 21 selective skips, 7,663 tokens, $0.0611/$60.00 estimated cost) and created validated backup at /tmp/validated_code_backup. Held 500-case execution pending explicit approval.
+
+Actions:
+- Updated .env.example, code/config.py, code/openai_client.py, code/langgraph_agent.py, code/main.py, code/README.md, code/creative_catalog.py, code/metric_calculator.py, code/decision_engine.py, code/evidence_resolver.py, code/tests/test_openai_langgraph.py.
+- Ran task-419: 8/8 pytest passed in 10.34s (0 warnings, 0 skips); 37-sample live run completed in 66.11s (16 openai_assisted, 21 deterministic_only, 0 fallbacks, 7,663 tokens, $0.0611/$60.00); independent evaluator PASS=37/37; 37/37 exact match vs sample_output.csv.
+- Saved validated code backup to /tmp/validated_code_backup.
+
+Context:
+tool=Antigravity
+model=Gemini 4 Hydrogen (High)
+Branch: main
+Worktree: main
+Parent Agent: none
+Files: .env.example, code/config.py, code/openai_client.py, code/langgraph_agent.py, code/main.py, code/README.md, code/tests/test_openai_langgraph.py, log.txt

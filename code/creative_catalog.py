@@ -202,7 +202,7 @@ def inspect_media_file(dataset_dir: str, rel_path: str) -> dict[str, Any]:
                 w, h = im.size
                 # Compute simple mean luminance to distinguish dark vs light hero assets objectively
                 rgb = im.convert("RGB").resize((64, 64))
-                pixels = list(rgb.getdata())
+                pixels = list(rgb.get_flattened_data() if hasattr(rgb, "get_flattened_data") else rgb.getdata())
                 mean_luma = sum(0.299 * r + 0.587 * g + 0.114 * b for r, g, b in pixels) / len(pixels)
                 return {
                     "path": rel_path,
@@ -253,7 +253,6 @@ def evaluate_creative_eligibility(
     ad: AdRecord,
     ad_limit: Optional[AdLimitRecord],
     question: str,
-    video_segments: list[VideoSegmentRecord],
 ) -> tuple[bool, Optional[str]]:
     """Determine if an ad satisfies active signed trafficking handoff or placement approval rules."""
     # 1. Check ad_limit signed trafficking / creative restriction reason
@@ -311,8 +310,6 @@ def evaluate_creative_eligibility(
                     return False, "Copy promotes matcha rather than Da Hong Pao only."
                 if len(ad.media_paths) > 1:
                     return False, "Carousel shows multiple drinks rather than a single Da Hong Pao cup."
-        if "only a matcha hero" in reason_l or "two-drink" in reason_l and "outside" in reason_l:
-            pass
         if "names the other market" in reason_l or (ad_limit.max_spend_usd is not None and ad_limit.max_spend_usd == 0.0):
             return False, ad_limit.reason
 

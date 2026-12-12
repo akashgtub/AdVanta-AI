@@ -32,8 +32,14 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
         req = state.request
         brief = ctx.briefs.get(req.campaign_id)
         parsed, status, tok = llm_client.understand_request(req)
-        mode = "openai_assisted" if status in {"openai_ok", "openai_cached"} else (
-            "deterministic_only" if status == "deterministic_only" else "deterministic_fallback"
+        mode = (
+            "openai_assisted"
+            if status in {"openai_ok", "openai_cached"}
+            else (
+                "deterministic_only"
+                if status in {"deterministic_only", "deterministic_fast_path"}
+                else "deterministic_fallback"
+            )
         )
         merged_tok = dict(state.token_usage)
         for k, v in tok.items():
@@ -176,6 +182,7 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
         final_rationale = base_rationale
         if state.creative_explanation is not None and state.creative_explanation.grounded_rationale_addition:
             final_rationale = f"{base_rationale} {state.creative_explanation.grounded_rationale_addition}".strip()
+        final_rationale = " ".join(final_rationale.splitlines()).strip()
 
         decision_metrics = [
             p.to_decision_metric_dict(include_counts=True)

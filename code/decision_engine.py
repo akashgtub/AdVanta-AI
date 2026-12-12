@@ -21,7 +21,7 @@ from evidence_resolver import (
     get_video_segments,
 )
 from experiment_analyst import analyze_completed_ab_tests, build_proposed_test
-from metric_calculator import compute_case_performances, parse_question_contributions
+from metric_calculator import compute_case_performances
 from models import MarketingRequest, VariantScopePerformance
 
 
@@ -135,7 +135,6 @@ def _allocate_budget(
     if req.budget_usd <= 0:
         return [], 0.0, ["Request budget is $0."]
 
-    q_contribs = parse_question_contributions(req.question)
     candidates: list[VariantScopePerformance] = []
     notes: list[str] = []
 
@@ -561,7 +560,7 @@ def _build_rationale(
     if creative_recs and creative_recs[0].get("reference"):
         parts.append(f"Creative note ({creative_recs[0]['ad_variant_id']}): {creative_recs[0]['reference']}.")
 
-    return " ".join(parts)
+    return " ".join(" ".join(parts).splitlines()).strip()
 
 
 def _clean_num(val: float) -> int | float:

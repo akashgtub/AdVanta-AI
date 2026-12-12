@@ -13,7 +13,6 @@ from evidence_resolver import (
     get_latest_ad_limits,
     get_latest_outcome_reports,
     get_latest_secondary_reports,
-    get_video_segments,
 )
 from models import (
     AdLimitRecord,
@@ -52,7 +51,6 @@ def compute_case_performances(
     outcome_map = get_latest_outcome_reports(ctx, deliv_ids, req.as_of)
     sec_map = get_latest_secondary_reports(ctx, deliv_ids, req.as_of)
     limit_map = get_latest_ad_limits(ctx, scope_ids, req.as_of)
-    vid_map = get_video_segments(ctx, deliv_ids, req.as_of)
     q_contribs = parse_question_contributions(req.question)
     is_full_budget_alt = "reservations are full-budget alternatives" in req.question.lower()
 
@@ -148,8 +146,7 @@ def compute_case_performances(
                     meets_limit = sec_val >= req.secondary_limit_pct - 1e-9
 
         # Creative eligibility check (signed trafficking handoff, placement approval, 0 cap)
-        all_vids = [v for d in dlist for v in vid_map.get(d.delivery_id, [])]
-        creative_ok, creative_disq = evaluate_creative_eligibility(ad, ad_lim, req.question, all_vids)
+        creative_ok, creative_disq = evaluate_creative_eligibility(ad, ad_lim, req.question)
 
         # Effective spend cap for this (ad, scope)
         eff_cap = _compute_effective_cap(scope, ad_lim, req.budget_usd)

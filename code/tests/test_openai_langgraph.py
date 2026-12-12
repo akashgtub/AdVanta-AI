@@ -213,3 +213,83 @@ def test_live_openai_connectivity_and_structured_output(ctx: DatasetContext) -> 
     assert client.usage.calls_succeeded >= 1
     assert client.usage.total_tokens > 0
     assert validate_case_row(ctx, req, row) == []
+
+
+def test_hard_budget_limit_preserves_40_reserve(ctx: DatasetContext) -> None:
+    """Hard $2.00 cumulative cap blocks further API calls once reached, preserving the $40 reserve."""
+    req = ctx.load_requests("sample_marketing_requests.csv")[0]
+    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True, hard_budget_usd=2.0)
+    client = OpenAIClient(cfg, api_key="test-placeholder")
+    assert cfg.total_api_budget_usd == 100.0
+    assert cfg.protected_reserve_usd == 40.0
+    assert DEFAULT_MODEL_CONFIG.hard_budget_usd <= 2.0
+    assert cfg.hard_budget_usd == 2.0
+
+    # Simulate spend already at the $2.00 ceiling
+    client.usage.estimated_cost_usd = 2.0
+    assert client.budget_exhausted() is True
+    assert client.is_available() is False
+
+    graph = build_marketing_graph(ctx, client)
+    row, trace, errs = run_langgraph_case(graph, req)
+    assert errs == []
+    assert trace["llm_status"] == "fallback_budget_limit"
+    assert trace["decision_mode"] == "deterministic_fallback"
+    assert client.usage.calls_attempted == 0
+    assert client.usage.remaining_hard_budget_usd == 0.0
+    assert validate_case_row(ctx, req, row) == []
+
+
+def test_exact_caching_and_selective_routing(ctx: DatasetContext) -> None:
+    """Identical requests reuse cached OpenAI responses; simple requests use deterministic fast path."""
+    reqs = ctx.load_requests("sample_marketing_requests.csv")
+    complex_req = reqs[0]  # case_01 has test + timestamp -> triggers OpenAI understanding
+    simple_req = reqs[1]   # case_02 has no creative/test/benchmark triggers -> selective fast path
+
+    calls = {"n": 0}
+
+    class CountingCompletions:
+        def parse(self, **kwargs):
+            calls["n"] += 1
+            rf = kwargs.get("response_format")
+            if rf is RequestUnderstanding:
+                parsed = RequestUnderstanding(
+                    extracted_objective=complex_req.objective,  # type: ignore[arg-type]
+                    requested_actions=["allocate_budget", "propose_ab_test"],
+                    constraints_summary="10% uninstall cap, $180 budget",
+                )
+            else:
+                parsed = CreativeExplanation(
+                    creative_interpretation="Segment 00:03–00:04 achieved 5.22 CTA clicks per 100 playbacks.",
+                    grounded_rationale_addition="Focus test on 00:03–00:04.",
+                )
+            return SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(parsed=parsed))],
+                usage=SimpleNamespace(prompt_tokens=20, completion_tokens=15, total_tokens=35),
+            )
+
+    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True, selective_llm=True, enable_cache=True)
+    client = OpenAIClient(cfg, client=SimpleNamespace(chat=SimpleNamespace(completions=CountingCompletions())))
+    graph = build_marketing_graph(ctx, client)
+
+    # First call on complex_req invokes OpenAI (understanding + creative)
+    _r1, tr1, e1 = run_langgraph_case(graph, complex_req)
+    assert e1 == []
+    assert tr1["llm_status"] == "openai_ok"
+    first_calls = calls["n"]
+    assert first_calls == 2
+
+    # Second call on identical complex_req hits exact cache (0 new API calls)
+    _r2, tr2, e2 = run_langgraph_case(graph, complex_req)
+    assert e2 == []
+    assert tr2["llm_status"] == "openai_cached"
+    assert calls["n"] == first_calls
+    assert client.usage.cache_hits >= 2
+
+    # Simple request skips LLM via selective routing (0 new API calls)
+    _r3, tr3, e3 = run_langgraph_case(graph, simple_req)
+    assert e3 == []
+    assert tr3["llm_status"] == "deterministic_fast_path"
+    assert tr3["decision_mode"] == "deterministic_only"
+    assert calls["n"] == first_calls
+    assert client.usage.calls_skipped_selective == 1
