@@ -53,7 +53,7 @@ class ModelConfig:
     prompt_version: str = "v2.0-grounded"
     timeout_seconds: float = 20.0
     max_retries: int = 2
-    max_completion_tokens: int = 320
+    max_completion_tokens: int = 1000
     enable_cache: bool = True
     enable_llm: bool = os.environ.get("ORCHESTRATE_ENABLE_LLM", "1") != "0"
     selective_llm: bool = os.environ.get("ORCHESTRATE_SELECTIVE_LLM", "1") != "0"

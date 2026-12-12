@@ -56,7 +56,10 @@ class AgentState(BaseModel):
     creative_recommendations: list[dict[str, Any]] = Field(default_factory=list)
     creative_refs: list[dict[str, str]] = Field(default_factory=list)
     creative_explanation: Optional[CreativeExplanation] = None
+    decision_intelligence: Optional[dict[str, Any]] = None
     grounded_reasoning: Optional[GroundedReasoningReport] = None
+    acceptance_status: Optional[str] = None
+    validation_diagnostics: list[dict[str, Any]] = Field(default_factory=list)
     evidence_packet: str = ""
     analyzed_comparisons: list[dict[str, Any]] = Field(default_factory=list)
     ab_refs: list[dict[str, str]] = Field(default_factory=list)

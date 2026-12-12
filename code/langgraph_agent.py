@@ -17,6 +17,8 @@ from decision_engine import (
     _clean_num,
     _inspect_reference_delivery,
 )
+from decision_intelligence import build_decision_intelligence_brief
+from evidence_registry import build_canonical_evidence_registry
 from evidence_resolver import (
     get_case_scopes,
     get_deliveries_for_scopes,
@@ -286,6 +288,22 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
         }
         timings = dict(state.node_timings_ms)
         timings["experiment_analysis"] = round((time.perf_counter() - t0) * 1000.0, 3)
+        intel_brief = build_decision_intelligence_brief(
+            req=req,
+            perfs=state.perfs,
+            allocations=state.allocations,
+            unallocated_usd=state.unallocated_budget_usd,
+            comparisons=comparisons,
+        )
+        pkt = build_canonical_evidence_registry(
+            req=req,
+            perfs=state.perfs,
+            allocations=state.allocations,
+            unallocated_usd=state.unallocated_budget_usd,
+            creative_recs=state.creative_recommendations,
+            comparisons=comparisons,
+            evidence_refs=evidence_refs,
+        )
         return {
             "analyzed_comparisons": analyzed,
             "ab_refs": ab_refs,
@@ -295,9 +313,72 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
             "base_rationale": base_rationale,
             "final_rationale": final_rationale,
             "output_row": row,
+            "decision_intelligence": intel_brief.model_dump(),
+            "evidence_packet": pkt.compact_text,
             "node_timings_ms": timings,
             "node_history": [*state.node_history, "experiment_analysis"],
         }
+
+    def evidence_reasoning_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        req = state.request
+        row = dict(state.output_row)
+        allowed_ids = {r["source_id"] for r in state.evidence_refs} | {req.case_id}
+        has_inc = any(
+            dm["primary"]["status"] in {"pending", "unavailable", "partial_window"}
+            or dm["secondary"]["status"] in {"pending", "unavailable", "partial_window"}
+            for dm in row.get("decision_metrics_json", [])
+        )
+        alloc_ids = {a["ad_variant_id"] for a in state.allocations}
+        metric_ids = {p.ad_id for p in state.perfs if p.scope.eligible == 1}
+        prov_map = {
+            p.ad_id: [*p.outcome_report_ids, *p.secondary_report_ids, *([p.ad_limit.limit_id] if p.ad_limit else [])]
+            for p in state.perfs
+            if p.scope.eligible == 1
+        }
+        derived_metrics = [
+            {
+                "ad_variant_id": p.ad_id,
+                "scope_id": p.scope.scope_id,
+                "spend_usd": p.spend_usd,
+                "outcomes": p.qualifying_outcomes,
+            }
+            for p in state.perfs
+            if p.scope.eligible == 1
+        ]
+        report, r_status, r_tok = llm_client.reason_with_evidence(
+            req=req,
+            evidence_packet=state.evidence_packet,
+            allowed_source_ids=allowed_ids,
+            allocations=state.allocations,
+            has_incomplete_evidence=has_inc,
+            allocation_ids=alloc_ids,
+            metric_ids=metric_ids,
+            provenance_map=prov_map,
+            unallocated_usd=state.unallocated_budget_usd,
+            derived_metrics=derived_metrics,
+        )
+        tok_update = dict(state.token_usage)
+        for k, v in r_tok.items():
+            tok_update[k] = tok_update.get(k, 0) + v
+        outcome = getattr(llm_client, "last_validation_outcome", None)
+        updates: dict[str, Any] = {
+            "grounded_reasoning": report,
+            "acceptance_status": outcome.status.value if outcome else r_status,
+            "validation_diagnostics": [d.model_dump() for d in outcome.diagnostics] if outcome else [],
+            "token_usage": tok_update,
+            "node_history": [*state.node_history, "evidence_reasoning"],
+        }
+        if r_status in {"openai_ok", "openai_cached"} and report is not None:
+            updates["decision_mode"] = "openai_assisted"
+            if report.rationale_synthesis:
+                row["rationale"] = f"{state.base_rationale} {report.rationale_synthesis}".strip()
+                updates["final_rationale"] = row["rationale"]
+                updates["output_row"] = row
+        timings = dict(state.node_timings_ms)
+        timings["evidence_reasoning"] = round((time.perf_counter() - t0) * 1000.0, 3)
+        updates["node_timings_ms"] = timings
+        return updates
 
     def validation_node(state: AgentState) -> dict[str, Any]:
         t0 = time.perf_counter()
@@ -322,6 +403,17 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
             return "evidence_retrieval"
         return "fallback"
 
+    def route_after_experiments(state: AgentState) -> str:
+        if (
+            llm_client.is_available()
+            and state.llm_status in {"openai_ok", "openai_cached"}
+            and state.policy_profile is not None
+            and state.policy_profile.requires_llm_reasoning
+            and state.creative_explanation is None
+        ):
+            return "evidence_reasoning"
+        return "validation"
+
     def route_after_validation(state: AgentState) -> str:
         if state.validation_errors and not state.recovery_attempted:
             return "fallback"
@@ -335,6 +427,7 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
     graph.add_node("decision", decision_node)
     graph.add_node("creative_analysis", creative_analysis_node)
     graph.add_node("experiment_analysis", experiment_analysis_node)
+    graph.add_node("evidence_reasoning", evidence_reasoning_node)
     graph.add_node("validation", validation_node)
 
     graph.set_entry_point("request_understanding")
@@ -348,7 +441,12 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
     graph.add_edge("performance_analysis", "decision")
     graph.add_edge("decision", "creative_analysis")
     graph.add_edge("creative_analysis", "experiment_analysis")
-    graph.add_edge("experiment_analysis", "validation")
+    graph.add_conditional_edges(
+        "experiment_analysis",
+        route_after_experiments,
+        {"evidence_reasoning": "evidence_reasoning", "validation": "validation"},
+    )
+    graph.add_edge("evidence_reasoning", "validation")
     graph.add_conditional_edges(
         "validation",
         route_after_validation,
@@ -379,6 +477,14 @@ def run_langgraph_case(compiled_graph: Any, req: MarketingRequest) -> tuple[dict
             if final_state.get("request_understanding")
             else None
         ),
+        "decision_intelligence": final_state.get("decision_intelligence"),
+        "grounded_reasoning": (
+            final_state["grounded_reasoning"].model_dump()
+            if final_state.get("grounded_reasoning")
+            else None
+        ),
+        "acceptance_status": final_state.get("acceptance_status"),
+        "validation_diagnostics": final_state.get("validation_diagnostics", []),
         "node_history": final_state.get("node_history", []),
         "node_timings_ms": final_state.get("node_timings_ms", {}),
         "token_usage": final_state.get("token_usage", {}),

@@ -138,6 +138,10 @@ def compute_case_performances(
         if primary_value is None and primary_status == "confirmed" and req.objective == "cost_per_outcome":
             # Confirmed zero outcomes -> cost per outcome is unavailable (cannot divide by 0)
             primary_status = "unavailable"
+        if total_spend < 0:
+            # Invalid negative historical spend must not be treated as valid performance
+            primary_status = "unavailable"
+            primary_value = None
 
         # Determine secondary metric value, status, and meets_limit
         sec_val: Optional[float] = None

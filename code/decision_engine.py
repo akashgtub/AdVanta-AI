@@ -172,7 +172,17 @@ def _allocate_budget(
 
     # Special case: indivisible full-budget block reservations ("Book at most one complete block...")
     if any(c.is_indivisible_block for c in candidates):
-        valid_blocks = [c for c in candidates if c.effective_cap_usd <= req.budget_usd + 1e-9]
+        def _block_price(c: VariantScopePerformance) -> float:
+            if c.ad_limit and c.ad_limit.is_indivisible_block and c.ad_limit.max_spend_usd is not None:
+                return float(c.ad_limit.max_spend_usd)
+            return c.effective_cap_usd
+
+        valid_blocks = [
+            c
+            for c in candidates
+            if _block_price(c) <= req.budget_usd + 1e-9
+            and (c.scope.max_spend_usd is None or _block_price(c) <= c.scope.max_spend_usd + 1e-9)
+        ]
         if req.objective == "net_value":
             valid_blocks = [
                 c for c in valid_blocks
