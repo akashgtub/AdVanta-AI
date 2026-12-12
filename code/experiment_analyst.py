@@ -166,10 +166,15 @@ def analyze_completed_ab_tests(
 
         # Determine varied and held_fixed from ab_tests metadata + ad catalog diffs
         varied = _extract_varied(ctx, arm_rows, arm_ad_ids, arm_windows)
-        held_fixed = _extract_held_fixed(arm_rows)
+        held_fixed = _extract_held_fixed(arm_rows, varied)
         finding = "; ".join(arm_summaries) + "."
         if arm_windows:
             finding += " Playback windows: " + "; ".join(arm_windows) + "."
+        if len(varied) > 1:
+            finding += (
+                f" Multiple elements varied ({', '.join(varied)}), so attribute performance "
+                f"to the full variant rather than a single isolated element."
+            )
 
         comparisons.append(
             {
@@ -221,8 +226,12 @@ def _extract_varied(
     return varied
 
 
-def _extract_held_fixed(arm_rows: list[ABTestArmDelivery]) -> list[str]:
+def _extract_held_fixed(
+    arm_rows: list[ABTestArmDelivery],
+    varied: Optional[list[str]] = None,
+) -> list[str]:
     hf = " ".join(r.held_fixed.lower() for r in arm_rows)
+    varied_l = [v.lower() for v in (varied or [])]
     items: list[str] = []
     for tok, label in [
         ("audience", "audience"),
@@ -235,6 +244,10 @@ def _extract_held_fixed(arm_rows: list[ABTestArmDelivery]) -> list[str]:
         ("cta", "CTA"),
     ]:
         if tok in hf and label not in items:
+            if label == "copy" and any(v == "ad copy" or ("copy" in v and "same copy" not in v) for v in varied_l):
+                continue
+            if label == "CTA" and any(v == "cta label" or ("cta" in v and "same cta" not in v) for v in varied_l):
+                continue
             items.append(label)
     if not items:
         items = ["audience", "placement", "delivery dates"]

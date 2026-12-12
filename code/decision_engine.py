@@ -403,20 +403,30 @@ def _build_creative_recommendations(
             return recs, refs
 
     # Case type 3: New brief / peer creative borrowing (e.g., Renault/Ford Pro UK, Nike/New Balance, Flipkart/Meesho)
-    if "needs a brief for one new" in q_l or "suggest one idea from the peer creative" in q_l or "borrow that angle" in q_l:
+    is_new_brief = any(
+        w in q_l
+        for w in ["needs a brief", "brief for one new", "new still-image", "new video ad"]
+    )
+    if is_new_brief or "suggest one idea from the peer creative" in q_l or "borrow that angle" in q_l:
         peer_ads = [a for a in ctx.ads.values() if a.campaign_id == req.campaign_id and a.ad_source == "peer"]
         peer_ad = peer_ads[0] if peer_ads else None
         if peer_ad:
+            target_variant_id = None if is_new_brief else primary_ad_id
+            action_verb = "Create a new client-compliant ad brief adapting" if is_new_brief else "Adapt"
             recs.append(
                 {
-                    "ad_variant_id": primary_ad_id,
-                    "element": "visual scene and opening copy" if "needs a brief" in q_l else "creative angle",
+                    "ad_variant_id": target_variant_id,
+                    "element": "visual scene and opening copy" if is_new_brief else "creative angle",
                     "reference": f"{peer_ad.brand} {peer_ad.ad_id}: '{peer_ad.ad_copy[:90]}'",
                     "proposed_change": (
-                        f"Adapt {peer_ad.brand}'s concrete offer/workflow clarity ({peer_ad.ad_copy[:100]}) "
+                        f"{action_verb} {peer_ad.brand}'s concrete offer/workflow clarity ({peer_ad.ad_copy[:100]}) "
                         f"into a client-compliant variant for {req.campaign_id} with CTA '{peer_ad.cta or 'Learn More'}'."
                     ),
-                    "reason": f"Inspired by peer creative {peer_ad.ad_id} ({peer_ad.brand}); must still be tested under client eligibility and limits.",
+                    "reason": (
+                        f"Inspired by peer creative {peer_ad.ad_id} ({peer_ad.brand}); "
+                        f"{'no existing base variant fits the new brief, so ' if is_new_brief else ''}"
+                        f"test separately under client eligibility and spending limits."
+                    ),
                     "source_id": peer_ad.ad_id,
                 }
             )
@@ -424,6 +434,67 @@ def _build_creative_recommendations(
                 {
                     "source_id": peer_ad.ad_id,
                     "detail": f"Peer creative ({peer_ad.brand}) copy='{peer_ad.ad_copy[:90]}', media='{', '.join(peer_ad.media_paths)}'.",
+                }
+            )
+            return recs, refs
+
+    # Case type 3b: Artwork / copy / CTA retention & placement sign-off clearance
+    if any(
+        w in q_l
+        for w in [
+            "carry over",
+            "remain in the artwork",
+            "need to retain",
+            "what must be displayed",
+            "storefront artwork",
+        ]
+    ):
+        target_perf = next(
+            (p for p in perfs if primary_ad_id and p.ad_id == primary_ad_id and p.scope.eligible == 1),
+            None,
+        )
+        if target_perf is None:
+            target_perf = next(
+                (p for p in perfs if p.scope.eligible == 1 and p.creative_eligible),
+                None,
+            )
+        if target_perf and target_perf.ad_id in ctx.ads:
+            ad = ctx.ads[target_perf.ad_id]
+            lim = target_perf.ad_limit
+            dim_note = ""
+            if ad.media_paths:
+                vis_meta = media_inspections.get(ad.media_paths[0], {})
+                if vis_meta.get("width") and vis_meta.get("height"):
+                    dim_note = f" ({vis_meta['width']}x{vis_meta['height']}px)"
+            media_label = ", ".join(ad.media_paths) if ad.media_paths else "text-only"
+            cta_label = ad.cta or "none"
+            req_text = (
+                lim.reason
+                if lim and lim.reason
+                else f"Keep verified creative ({media_label}{dim_note}) and CTA '{cta_label}' unchanged."
+            )
+            source_id = lim.limit_id if lim else target_perf.ad_id
+            recs.append(
+                {
+                    "ad_variant_id": target_perf.ad_id,
+                    "element": "artwork, caption, and CTA retention",
+                    "reference": f"{media_label}{dim_note}; CTA '{cta_label}'",
+                    "proposed_change": f"Retain placement-cleared creative specifications: {req_text}",
+                    "reason": (
+                        f"Required by active placement clearance ({source_id}) for {target_perf.ad_id} "
+                        f"in {target_perf.scope.scope_id}."
+                    ),
+                    "source_id": source_id,
+                }
+            )
+            refs.append(
+                {
+                    "source_id": source_id,
+                    "detail": (
+                        f"Placement clearance ({source_id}): {req_text[:160]}"
+                        if lim
+                        else f"Verified creative asset ({media_label}{dim_note}) CTA='{cta_label}'."
+                    ),
                 }
             )
             return recs, refs
@@ -542,12 +613,29 @@ def _build_rationale(
         parts.append(f"Keep ${unallocated_usd:g} unallocated after applying scope/ad caps and eligibility limits.")
 
     if alloc_notes:
-        parts.append(" ".join(alloc_notes[:2]))
+        parts.append(" ".join(alloc_notes[:3]))
+
+    # Surface remaining uncertainty on non-allocated eligible candidates if not already explained
+    uncertain = [
+        f"{p.ad_id}/{p.scope.scope_id} ({p.primary_status}, secondary={p.secondary_status})"
+        for p in perfs
+        if p.scope.eligible == 1 and (
+            p.primary_status in {"pending", "unavailable", "partial_window"}
+            or p.secondary_status in {"pending", "unavailable", "partial_window"}
+        )
+    ]
+    if uncertain and not alloc_notes:
+        parts.append("Withheld funding from incomplete/pending evidence: " + ", ".join(uncertain[:3]) + ".")
 
     if ref_deliv_info:
         parts.append(ref_deliv_info["summary"])
 
     for comp in comparisons:
+        if comp["status"] == "analyzed" and len(comp.get("varied", [])) > 1:
+            parts.append(
+                f"Comparison {comp['comparison_id']} varied {', '.join(comp['varied'])}, "
+                f"so attribute performance to the full variant rather than one isolated element."
+            )
         if comp["status"] == "proposed" and "fits_budget" in comp:
             b_txt = "fits" if comp["fits_budget"] else "exceeds"
             d_txt = ""
@@ -558,7 +646,8 @@ def _build_rationale(
             )
 
     if creative_recs and creative_recs[0].get("reference"):
-        parts.append(f"Creative note ({creative_recs[0]['ad_variant_id']}): {creative_recs[0]['reference']}.")
+        ad_label = creative_recs[0].get("ad_variant_id") or "new creative brief"
+        parts.append(f"Creative note ({ad_label}): {creative_recs[0]['reference']}.")
 
     return " ".join(" ".join(parts).splitlines()).strip()
 

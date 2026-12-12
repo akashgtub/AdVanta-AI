@@ -119,3 +119,74 @@ Branch: main
 Worktree: main
 Parent Agent: none
 Files: .env.example, code/config.py, code/openai_client.py, code/langgraph_agent.py, code/main.py, code/README.md, code/tests/test_openai_langgraph.py, log.txt
+
+## [2026-12-12T21:55:00+05:30] Execute full 500-case OpenAI evaluation ($2.00 cap) and finalize submission
+
+User Prompt:
+Set the cumulative project spending cap to $2.00 maximum (preserving the $40 emergency reserve from the $100 budget), run all 500 scored requests through the OpenAI + LangGraph pipeline and independent evaluator, compare against baseline, and regenerate verified submission artifacts excluding .env and API keys.
+
+Agent Response Summary:
+Updated code/config.py, .env.example, code/openai_client.py, code/README.md, and code/tests/test_openai_langgraph.py to enforce a $2.00 maximum cumulative spending ceiling (never exceeding $2.00). Verified pytest (7 passed, 1 skipped on transient live check). Executed the full 500-case OpenAI (gpt-6.2-sol) + LangGraph pipeline with OPENAI_HARD_BUDGET_USD=1.90 (1126.48s, 337 openai_assisted, 146 deterministic_only selective fast path, 17 deterministic_fallback, 342 calls attempted, 316 succeeded, 147 cache hits, 26 fallbacks, 110,567 tokens, $0.8970 estimated cost, 0 validation errors) and independent 500-case evaluator (PASS=500/500, FAIL=0). Verified 500/500 exact parity on allocations, decision_metrics, comparisons, and evidence_refs against the deterministic baseline with 126 OpenAI-enriched creative rationales. Rebuilt and verified code.zip and chat_transcript.zip.
+
+Actions:
+- Updated code/config.py (MAX_ALLOWED_APP_BUDGET_USD=2.0), .env.example, code/openai_client.py, code/README.md, code/tests/test_openai_langgraph.py.
+- Ran pytest (task-436): 7 passed, 1 skipped; confirmed 354/500 selective triggers (246 unique) and 146 deterministic fast-path skips.
+- Ran 500-case OpenAI + LangGraph pipeline & evaluator (task-442): PASS=500/500, FAIL=0, $0.8970 estimated cost (< $2.00 cap; $40.00 reserve untouched).
+- Verified 500/500 parity with --no-llm baseline across allocations, decision_metrics, comparisons, and evidence_refs.
+- Rebuilt and verified code.zip and chat_transcript.zip; verified clean-directory extraction and .env exclusion.
+
+Context:
+tool=Antigravity
+model=Gemini 4 Hydrogen (High)
+Branch: main
+Worktree: main
+Parent Agent: none
+Files: code/config.py, .env.example, code/openai_client.py, code/README.md, code/tests/test_openai_langgraph.py, output.csv, code/evaluation/evaluation.md, code/evaluation/usage_report.md, code/evaluation/scored_traces.jsonl, code.zip, chat_transcript.zip, log.txt
+
+## [2026-12-12T22:41:06+05:30] Execute Phases 1-7 first-prize audit and improvements on branch improve/first-prize-audit
+
+User Prompt:
+Audit the HackerRank Orchestrate December 2026 implementation across Phases 1-7, preserve the validated 500-case baseline in backup on branch improve/first-prize-audit with zero additional paid OpenAI API calls, fix reasoning and creative gaps, add comprehensive offline edge-case tests, make the evaluator genuinely independent, profile runtime, upgrade documentation, verify 500/500 parity, and rebuild verified submission archives.
+
+Agent Response Summary:
+Created pre-improvement backup at /tmp/baseline_backup_500 and checked out branch improve/first-prize-audit. Completed Phase 2 fixes without changing any allocation or metric math: set ad_variant_id to null for net-new creative briefs (case_275), eliminated varied vs held_fixed contradictions across A/B analyses, added full-variant attribution caveats when multiple elements vary (73 comparisons), surfaced grounded creative/artwork retention clearances from active ad_limits (5 cases: case_52, case_101, case_103, case_162, case_457), and improved rationale diagnostics for incomplete/pending evidence. Added 10 offline edge-case and regression tests in code/tests/test_edge_cases_offline.py (Phase 3). Rewrote code/evaluation/main.py to independently query raw SQLite tables without calling metric_calculator or evidence_resolver (Phase 4), exposing and fixing the 73 pre-Phase-2 A/B contradictions. Profiled 500-case runtime (Phase 5: 3.65s wall-clock, 4.67s under cProfile, 0.33s total SQLite queries, 1.48s cold media inspection), confirming SQLite caching is unnecessary. Created code/ARCHITECTURE.md with a Mermaid flowchart and upgraded code/README.md (Phase 6). Regenerated root output.csv (--no-llm, 0 extra OpenAI spend, preserving $0.8970 cumulative spend under $2.00 cap and $40.00 reserve), verified 17/17 offline pytest pass, 500/500 independent evaluator PASS, 500/500 core parity against /tmp/baseline_backup_500/output.csv, clean dataset/, and rebuilt verified code.zip and chat_transcript.zip (Phase 7).
+
+Actions:
+- Backed up pre-improvement code, outputs, logs, and zips to /tmp/baseline_backup_500 and created branch improve/first-prize-audit.
+- Edited code/experiment_analyst.py and code/decision_engine.py for Phase 2 creative, A/B, and rationale improvements.
+- Created code/tests/test_edge_cases_offline.py covering malformed CSVs, missing briefs/history, >as_of cutoffs, snapshot conflicts, scope/ad caps, zero budgets, pending/0-outcome metrics, missing media, OpenAI API error/timeout/rate-limit/budget-cap fallbacks, and exact caching.
+- Rewrote code/evaluation/main.py as an independent raw-SQLite oracle (verified 427/500 FAIL-73 on pre-fix baseline vs 500/500 PASS on improved output).
+- Profiled 500-case deterministic graph run via cProfile (0.33s SQLite, 1.48s media inspection).
+- Created code/ARCHITECTURE.md and updated code/README.md.
+- Ran pytest (-k "not live": 17 passed, 1 deselected in 2.19s), regenerated output.csv (--no-llm in 2.67s), verified PASS=500/500 FAIL=0, verified 500/500 core parity against /tmp/baseline_backup_500/output.csv, and rebuilt/verified code.zip and chat_transcript.zip.
+
+Context:
+tool=Antigravity
+model=GPT / Gemini runtime metadata unavailable in turn context (note: exact runtime model string omitted per AGENTS.md)
+Branch: improve/first-prize-audit
+Worktree: main
+Parent Agent: none
+Files: code/experiment_analyst.py, code/decision_engine.py, code/tests/test_edge_cases_offline.py, code/evaluation/main.py, code/ARCHITECTURE.md, code/README.md, output.csv, code/evaluation/evaluation.md, code/evaluation/usage_report.md, code/evaluation/scored_traces.jsonl, code.zip, chat_transcript.zip, log.txt
+
+## [2026-12-12T22:49:00+05:30] Final release hardening for clean-extraction offline tests
+
+User Prompt:
+Fix the 5 clean-extraction offline test failures so offline tests are completely independent of .env, OPENAI_API_KEY, and OPENAI_MODEL; set a safe documented default in DEFAULT_MODEL_CONFIG; keep live API tests explicitly marked and excluded offline; verify inside a fresh clean extraction of code.zip with zero additional API spending.
+
+Agent Response Summary:
+Added DEFAULT_MODEL_NAME="gpt-4o-mini" as a non-secret default in code/config.py and simplified get_openai_api_key() to read os.environ without reloading disk .env over monkeypatch. Created code/pytest.ini registering the live marker and excluding it offline via addopts = -m "not live". Updated code/tests/test_openai_langgraph.py and code/tests/test_edge_cases_offline.py to use monkeypatch/tmp_path and explicit isolated configs instead of assuming .env exists, and decorated test_live_openai_connectivity_and_structured_output with @pytest.mark.live. Updated code/README.md, rebuilt code.zip (23 entries, 113,123 bytes, zero .env/dataset/__pycache__), and verified in an isolated extraction (/tmp/release_clean_verify) with a freshly installed virtualenv: 17 passed, 1 deselected in 2.63s; 37-sample CLI run in 2.02s (validation_errors=0); independent 500-case evaluator PASS=500, FAIL=0; exact 8-column header and 500/500 baseline parity.
+
+Actions:
+- Modified code/config.py, code/tests/test_openai_langgraph.py, code/tests/test_edge_cases_offline.py, and code/README.md.
+- Created code/pytest.ini.
+- Built code.zip cleanly excluding .env, dataset/, __pycache__/, and .venv/.
+- Verified inside /tmp/release_clean_verify with fresh venv pip install: pytest code/tests -v (17 passed, 1 deselected), code/main.py --sample --no-llm (37/37, validation_errors=0), code/evaluation/main.py (PASS=500, FAIL=0), 500/500 baseline parity, and zero A/B contradictions.
+- Rebuilt chat_transcript.zip and verified both archives.
+
+Context:
+tool=Antigravity
+model=GPT / Gemini runtime metadata unavailable in turn context (note: exact runtime model string omitted per AGENTS.md)
+Branch: improve/first-prize-audit
+Worktree: main
+Parent Agent: none
+Files: code/config.py, code/pytest.ini, code/tests/test_openai_langgraph.py, code/tests/test_edge_cases_offline.py, code/README.md, code.zip, chat_transcript.zip, log.txt

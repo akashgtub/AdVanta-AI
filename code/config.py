@@ -14,6 +14,7 @@ load_dotenv(REPO_ROOT / ".env", override=False)
 TOTAL_API_BUDGET_USD = 100.0
 PROTECTED_RESERVE_USD = 40.0
 MAX_ALLOWED_APP_BUDGET_USD = 2.0  # $2.00 cumulative maximum spending cap
+DEFAULT_MODEL_NAME = "gpt-4o-mini"  # Documented non-secret fallback matching .env.example
 
 
 def _resolved_hard_budget() -> float:
@@ -31,7 +32,7 @@ class ModelConfig:
     """Configuration for OpenAI API inference with strict $2.00 hard spending cap."""
 
     provider: str = "OpenAI"
-    model_name: str = os.environ.get("OPENAI_MODEL", "")
+    model_name: str = os.environ.get("OPENAI_MODEL", "").strip() or DEFAULT_MODEL_NAME
     timeout_seconds: float = 20.0
     max_retries: int = 2
     max_completion_tokens: int = 240
@@ -48,8 +49,7 @@ class ModelConfig:
 
 
 def get_openai_api_key() -> str:
-    """Read OPENAI_API_KEY from environment loaded via python-dotenv."""
-    load_dotenv(REPO_ROOT / ".env", override=False)
+    """Read OPENAI_API_KEY from process environment (populated from .env at import if present)."""
     return os.environ.get("OPENAI_API_KEY", "").strip()
 
 

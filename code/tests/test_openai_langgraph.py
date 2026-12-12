@@ -18,7 +18,8 @@ CODE_DIR = REPO_ROOT / "code"
 if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
-from config import DEFAULT_MODEL_CONFIG, get_openai_api_key
+from dotenv import load_dotenv
+from config import DEFAULT_MODEL_CONFIG, DEFAULT_MODEL_NAME, get_openai_api_key
 from context_loader import DatasetContext
 from langgraph_agent import build_marketing_graph, run_langgraph_case
 from main import run_pipeline
@@ -33,12 +34,25 @@ def ctx():
     c.close()
 
 
-def test_env_configuration_loaded_without_exposing_key() -> None:
-    """Verify .env variables load via python-dotenv and OPENAI_MODEL is set."""
-    key = get_openai_api_key()
-    assert isinstance(key, str)
-    assert len(key) > 0
-    assert bool(DEFAULT_MODEL_CONFIG.model_name)
+def test_env_configuration_loaded_without_exposing_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify safe documented defaults and python-dotenv loading without requiring real .env credentials."""
+    # Safe non-secret model default works even without .env
+    assert isinstance(DEFAULT_MODEL_CONFIG.model_name, str)
+    assert len(DEFAULT_MODEL_CONFIG.model_name) > 0
+    assert DEFAULT_MODEL_NAME == "gpt-4o-mini"
+
+    # Missing key returns empty string cleanly without error
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert get_openai_api_key() == ""
+
+    # Temporary .env loads isolated placeholder values via python-dotenv
+    fake_env = tmp_path / ".env"
+    fake_env.write_text("OPENAI_API_KEY=sk-test-placeholder-only\nOPENAI_MODEL=gpt-4o-mini\n", encoding="utf-8")
+    load_dotenv(fake_env, override=True)
+    try:
+        assert get_openai_api_key() == "sk-test-placeholder-only"
+    finally:
+        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
 
 def test_sample_37_deterministic_regression(tmp_path: Path) -> None:
@@ -93,12 +107,15 @@ def test_langgraph_execution_and_nodes(ctx: DatasetContext) -> None:
     assert validate_case_row(ctx, req, row) == []
 
 
-def test_openai_missing_key_and_api_failure_fallback(ctx: DatasetContext) -> None:
+def test_openai_missing_key_and_api_failure_fallback(
+    ctx: DatasetContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Missing key or OpenAI API/auth errors route cleanly to fallback_node without exposing secrets."""
     req = ctx.load_requests("sample_marketing_requests.csv")[0]
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     # Case A: Missing API key
-    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True)
+    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True, model_name=DEFAULT_MODEL_NAME, max_retries=0)
     client_no_key = OpenAIClient(cfg, api_key="")
     assert client_no_key.is_available() is False
     graph = build_marketing_graph(ctx, client_no_key)
@@ -141,7 +158,7 @@ def test_openai_missing_key_and_api_failure_fallback(ctx: DatasetContext) -> Non
 def test_invalid_and_ungrounded_llm_response_fallback(ctx: DatasetContext) -> None:
     """Malformed, objective-mismatched, or ungrounded OpenAI outputs trigger deterministic fallback."""
     req = ctx.load_requests("sample_marketing_requests.csv")[0]
-    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True)
+    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True, model_name=DEFAULT_MODEL_NAME, max_retries=0)
 
     # Case A: Objective mismatch -> rejected -> fallback
     class BadObjCompletions:
@@ -194,8 +211,9 @@ def test_invalid_and_ungrounded_llm_response_fallback(ctx: DatasetContext) -> No
     assert client_ungr.usage.fallback_reasons.get("ungrounded_creative_output") == 1
 
 
+@pytest.mark.live
 def test_live_openai_connectivity_and_structured_output(ctx: DatasetContext) -> None:
-    """Live integration test against OpenAI API using .env credentials."""
+    """Live integration test against OpenAI API using .env credentials (excluded from offline suite)."""
     client = OpenAIClient(DEFAULT_MODEL_CONFIG)
     if not client.is_available():
         pytest.skip("OpenAI API key or model not configured")
@@ -268,7 +286,14 @@ def test_exact_caching_and_selective_routing(ctx: DatasetContext) -> None:
                 usage=SimpleNamespace(prompt_tokens=20, completion_tokens=15, total_tokens=35),
             )
 
-    cfg = replace(DEFAULT_MODEL_CONFIG, enable_llm=True, selective_llm=True, enable_cache=True)
+    cfg = replace(
+        DEFAULT_MODEL_CONFIG,
+        enable_llm=True,
+        selective_llm=True,
+        enable_cache=True,
+        model_name=DEFAULT_MODEL_NAME,
+        max_retries=0,
+    )
     client = OpenAIClient(cfg, client=SimpleNamespace(chat=SimpleNamespace(completions=CountingCompletions())))
     graph = build_marketing_graph(ctx, client)
 
