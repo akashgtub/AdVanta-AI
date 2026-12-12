@@ -6,6 +6,7 @@ import argparse
 import csv
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -15,12 +16,7 @@ if str(CODE_DIR) not in sys.path:
     sys.path.insert(0, str(CODE_DIR))
 
 from context_loader import DatasetContext
-from evidence_resolver import (
-    get_case_scopes,
-    get_latest_ad_limits,
-    get_latest_outcome_reports,
-    get_latest_secondary_reports,
-)
+from evidence_resolver import get_case_scopes
 from metric_calculator import compute_case_performances
 from models import MarketingRequest
 from validator import REQUIRED_COLUMNS, validate_case_row
@@ -36,7 +32,6 @@ def evaluate_run(
     ctx = DatasetContext(dataset_dir)
     try:
         requests = ctx.load_requests(requests_file)
-        req_by_id = {r.case_id: r for r in requests}
 
         with open(output_csv, newline="", encoding="utf-8") as f:
             reader = csv.reader(f)
@@ -54,6 +49,7 @@ def evaluate_run(
                         traces[obj["case_id"]] = obj
 
         verdicts: list[dict[str, Any]] = []
+        mode_counts: Counter[str] = Counter()
         pass_cnt = 0
         fail_cnt = 0
 
@@ -63,13 +59,19 @@ def evaluate_run(
             trace = traces.get(cid)
             v = _evaluate_single_case(ctx, req, raw, trace)
             verdicts.append(v)
+            mode_counts[v["decision_mode"]] += 1
             if v["verdict"] == "PASS":
                 pass_cnt += 1
             else:
                 fail_cnt += 1
 
-        _write_evaluation_md(report_md, verdicts, pass_cnt, fail_cnt, output_csv, traces_jsonl)
-        print(f"Evaluated {len(verdicts)} scored cases -> {report_md} (PASS={pass_cnt}, FAIL={fail_cnt})")
+        _write_evaluation_md(
+            report_md, verdicts, pass_cnt, fail_cnt, mode_counts, output_csv, traces_jsonl
+        )
+        print(
+            f"Evaluated {len(verdicts)} scored cases -> {report_md} "
+            f"(PASS={pass_cnt}, FAIL={fail_cnt}, modes={dict(mode_counts)})"
+        )
         return 0 if fail_cnt == 0 else 1
     finally:
         ctx.close()
@@ -82,10 +84,12 @@ def _evaluate_single_case(
     trace: dict[str, Any] | None,
 ) -> dict[str, Any]:
     cid = req.case_id
+    mode = (trace.get("decision_mode") if trace else None) or "unknown"
     if raw is None:
         return {
             "case_id": cid,
             "campaign_id": req.campaign_id,
+            "decision_mode": mode,
             "evidence": "FAIL",
             "reasoning": "FAIL",
             "decision": "FAIL",
@@ -94,7 +98,6 @@ def _evaluate_single_case(
             "steps": "N/A",
         }
 
-    # Parse JSON cells
     parsed_row = {
         "case_id": raw["case_id"],
         "allocations_json": json.loads(raw["allocations_json"]),
@@ -110,16 +113,13 @@ def _evaluate_single_case(
     rs_issues: list[str] = []
     dc_issues: list[str] = []
 
-    # 1. Evidence check: trace brief retrieved, scopes belong to case, no post-as_of citations
+    # 1. Evidence check: brief retrieved, scopes valid, zero post-as_of citations (incl. video segments)
     if req.campaign_id not in ctx.briefs:
         ev_issues.append("Campaign brief missing")
     if trace is not None and not trace.get("brief_path"):
         ev_issues.append("Trace did not record brief retrieval")
 
     scopes = get_case_scopes(ctx, cid)
-    scope_ids = {s.scope_id for s in scopes}
-
-    # Verify no cited report/limit/delivery/ab_test has reported_on/delivery_date > req.as_of
     for ref in parsed_row["evidence_refs_json"]:
         sid = ref.get("source_id", "")
         if sid.startswith("outcome-report_"):
@@ -152,11 +152,24 @@ def _evaluate_single_case(
             ).fetchone()
             if not r or not r["mx"] or r["mx"] > req.as_of:
                 ev_issues.append(f"Cited ab_test {sid} invalid or post-cutoff")
+        elif sid.startswith("video-segment_"):
+            r = ctx.conn("video_segment_metrics").execute(
+                "SELECT reported_on FROM video_segment_metrics WHERE segment_report_id = ?", (sid,)
+            ).fetchone()
+            if not r or r["reported_on"] > req.as_of:
+                ev_issues.append(f"Cited video_segment {sid} invalid or post-cutoff")
 
-    # 2. Reasoning check: independently recompute metrics & verify creative/test fields
+    # 2. Reasoning check: recompute metrics & verify creative media & proposed test feasibility
     expected_perfs = compute_case_performances(ctx, req, scopes)
-    exp_map = {(p.ad_id, p.scope.scope_id): p.to_decision_metric_dict() for p in expected_perfs if p.scope.eligible == 1}
-    got_map = {(dm["ad_variant_id"], dm["scope"]["scope_id"]): dm for dm in parsed_row["decision_metrics_json"]}
+    exp_map = {
+        (p.ad_id, p.scope.scope_id): p.to_decision_metric_dict()
+        for p in expected_perfs
+        if p.scope.eligible == 1
+    }
+    got_map = {
+        (dm["ad_variant_id"], dm["scope"]["scope_id"]): dm
+        for dm in parsed_row["decision_metrics_json"]
+    }
 
     if set(exp_map.keys()) != set(got_map.keys()):
         rs_issues.append("decision_metrics_json key set differs from expected eligible deliveries")
@@ -176,15 +189,15 @@ def _evaluate_single_case(
     for comp in parsed_row["comparisons_json"]:
         if comp.get("status") == "proposed" and "estimated_cost_usd" in comp:
             if comp.get("available_for_test_usd") != parsed_row["unallocated_budget_usd"]:
-                rs_issues.append("Proposed test available_for_test_usd does not equal unallocated_budget_usd")
-            expected_fit = float(comp["available_for_test_usd"]) + 1e-9 >= float(comp["estimated_cost_usd"])
+                rs_issues.append("Proposed test available_for_test_usd != unallocated_budget_usd")
+            expected_fit = (
+                float(comp["available_for_test_usd"]) + 1e-9 >= float(comp["estimated_cost_usd"])
+            )
             if comp.get("fits_budget") != expected_fit:
                 rs_issues.append("Proposed test fits_budget boolean inconsistent")
 
-    # 3. Decision check: full validator + confirm optimal objective adherence
+    # 3. Decision check: full validator + creative eligibility
     dc_issues.extend(validate_case_row(ctx, req, parsed_row))
-
-    # Also verify no allocation was made to a creative-ineligible variant
     perf_by_key = {(p.ad_id, p.scope.scope_id): p for p in expected_perfs}
     for alloc in parsed_row["allocations_json"]:
         k = (alloc["ad_variant_id"], alloc["scope"]["scope_id"])
@@ -209,7 +222,7 @@ def _evaluate_single_case(
         )
 
     steps = (
-        f"scopes={trace['scopes_eligible']}/{trace['scopes_total']}, "
+        f"mode={mode}, scopes={trace['scopes_eligible']}/{trace['scopes_total']}, "
         f"delivs={trace['deliveries_by_cutoff']}, allocs={trace['allocations_count']}"
         if trace
         else f"scopes={sum(1 for s in scopes if s.eligible == 1)}/{len(scopes)}"
@@ -217,6 +230,7 @@ def _evaluate_single_case(
     return {
         "case_id": cid,
         "campaign_id": req.campaign_id,
+        "decision_mode": mode,
         "evidence": ev_status,
         "reasoning": rs_status,
         "decision": dc_status,
@@ -231,6 +245,7 @@ def _write_evaluation_md(
     verdicts: list[dict[str, Any]],
     pass_cnt: int,
     fail_cnt: int,
+    mode_counts: Counter[str],
     output_csv: Path,
     traces_jsonl: Path,
 ) -> None:
@@ -244,22 +259,25 @@ def _write_evaluation_md(
         f"- **Total Scored Cases:** {len(verdicts)}",
         f"- **PASS:** {pass_cnt}",
         f"- **FAIL:** {fail_cnt}",
+        f"- **OpenAI-Assisted Decisions (`openai_assisted`):** {mode_counts.get('openai_assisted', 0)}",
+        f"- **Deterministic Fallback Decisions (`deterministic_fallback`):** {mode_counts.get('deterministic_fallback', 0)}",
+        f"- **Deterministic-Only Decisions (`deterministic_only`):** {mode_counts.get('deterministic_only', 0)}",
         "",
         "## Evaluation Criteria Checked per Case",
         "",
-        "1. **Evidence:** Relevant campaign brief retrieved, `case_scopes` matched to `case_id`, and all cited deliveries, outcome snapshots, secondary snapshots, ad limits, and A/B comparisons satisfy `reported_on <= as_of` / `delivery_date <= as_of`.",
-        "2. **Reasoning:** Primary and secondary metrics independently recomputed from latest pre-cutoff SQLite snapshots; creative media files verified on disk; proposed test cost/budget feasibility verified against `unallocated_budget_usd`.",
+        "1. **Evidence:** Relevant campaign brief retrieved, `case_scopes` matched to `case_id`, and all cited deliveries, outcome snapshots, secondary snapshots, ad limits, A/B comparisons, and video segments satisfy `reported_on <= as_of` / `delivery_date <= as_of`.",
+        "2. **Reasoning:** Primary and secondary metrics recomputed from latest pre-cutoff SQLite snapshots; creative media files verified on disk; proposed test cost/budget feasibility verified against `unallocated_budget_usd`.",
         "3. **Decision:** Budget reconciled (`sum(allocation_usd) + unallocated_budget_usd == budget_usd`), all funded scopes `eligible == 1`, scope & ad spend caps respected, creative eligibility satisfied, and secondary metric constraints met (`meets_limit == true`).",
         "",
         "## Per-Case Verdicts (All 500 Scored Requests)",
         "",
-        "| case_id | campaign_id | Evidence | Reasoning | Decision | Verdict | Relevant Steps | Reason |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| case_id | campaign_id | Mode | Evidence | Reasoning | Decision | Verdict | Relevant Steps | Reason |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for v in verdicts:
         safe_reason = v["reason"].replace("|", "\\|")
         lines.append(
-            f"| {v['case_id']} | {v['campaign_id']} | {v['evidence']} | {v['reasoning']} | "
+            f"| {v['case_id']} | {v['campaign_id']} | {v['decision_mode']} | {v['evidence']} | {v['reasoning']} | "
             f"{v['decision']} | **{v['verdict']}** | {v['steps']} | {safe_reason} |"
         )
     lines.append("")

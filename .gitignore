@@ -1,0 +1,18 @@
+# Secrets & local environment
+.env
+.env.*
+.venv/
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+
+# Generated submission & session artifacts (per AGENTS.md / SUBMISSION.md)
+output.csv
+code.zip
+chat_transcript.zip
+agent-trace.zip
+agent-trace/
+log.txt

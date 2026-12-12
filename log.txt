@@ -50,3 +50,51 @@ Branch: main
 Worktree: main
 Parent Agent: none
 Files: code/*.py, code/evaluation/*, output.csv, log.txt, code.zip, chat_transcript.zip
+
+## [2026-12-12T20:55:00+05:30] Qwen3 0.6B + Ollama + LangGraph integration and full verification
+
+User Prompt:
+Integrate local Qwen3 0.6B via Ollama (http://localhost:11434), LangGraph, langchain-ollama, and Pydantic into the existing marketing decision agent, add integration and fallback tests, run 37-sample and 500-case regressions, update evaluation/usage reports, and verify all submission files.
+
+Agent Response Summary:
+Created .venv and installed langgraph, langchain-ollama, pydantic, pillow, and pytest. Added centralized ModelConfig (code/config.py), reusable ChatOllama client with Pydantic structured outputs, caching, and grounding validation (code/qwen_client.py), shared Pydantic AgentState (code/graph_state.py), and an 8-node LangGraph StateGraph with conditional fallback routing (code/langgraph_agent.py). Integrated the workflow into code/main.py, added video-segment cutoff checks and mode breakdowns to code/evaluation/main.py, and added 5 integration/fallback tests in code/tests/test_qwen_langgraph.py. Executed full 500-case live Qwen3 + LangGraph pipeline (task-301: 909.80s, 509 calls attempted, 191 succeeded, 126 cache hits, 318 fallbacks, 39,607 tokens, 244 qwen_assisted, 256 deterministic_fallback, 0 validation errors) and verified 500/500 PASS in code/evaluation/evaluation.md with 500/500 exact allocation/metric match against the deterministic baseline.
+
+Actions:
+- Created code/config.py, code/qwen_client.py, code/graph_state.py, code/langgraph_agent.py, code/tests/test_qwen_langgraph.py.
+- Modified code/requirements.txt, code/main.py, code/evaluation/main.py, code/README.md.
+- Verified pytest suite: 5/5 passed with live Ollama (and 4 passed, 1 skipped in offline sandbox).
+- Ran task-287 (37 samples, 238.26s, 43 calls, 0 fallbacks, 11,045 tokens, 37/37 match) and task-296 (37 samples, 189.11s, 43 calls, 2 fallbacks, 8,953 tokens, 37/37 match).
+- Ran task-301 (500 cases, 909.80s, 509 calls, 126 cache hits, 318 fallbacks, 39,607 tokens, 500/500 PASS, 0 validation errors).
+- Rebuilt and verified code.zip and chat_transcript.zip.
+
+Context:
+tool=Antigravity
+model=Gemini 4 Hydrogen (High)
+Branch: main
+Worktree: main
+Parent Agent: none
+Files: code/config.py, code/qwen_client.py, code/graph_state.py, code/langgraph_agent.py, code/main.py, code/evaluation/main.py, code/tests/test_qwen_langgraph.py, code/requirements.txt, code/README.md, output.csv, code.zip, chat_transcript.zip, log.txt
+
+## [2026-12-12T21:15:00+05:30] Replace Qwen3/Ollama with OpenAI API + verify 37 sample cases
+
+User Prompt:
+Replace Qwen3 + Ollama integration with the official OpenAI Python SDK using .env (OPENAI_API_KEY, OPENAI_MODEL) loaded via python-dotenv, keep .env excluded from Git, preserve LangGraph, Pydantic, and all deterministic logic, run unit tests and all 37 sample cases, and report results before running the 500-case evaluation.
+
+Agent Response Summary:
+Created .gitignore (excluding .env, .venv/, caches, and submission/log outputs) and .env.example (placeholders only). Installed python-dotenv and openai into .venv and uninstalled langchain-ollama and ollama from .venv. Replaced code/qwen_client.py and code/tests/test_qwen_langgraph.py with code/openai_client.py (OpenAIClient using chat.completions.parse, Pydantic validation, ID/number grounding checks, caching, retry/timeout/error handling) and code/tests/test_openai_langgraph.py. Updated code/config.py, code/graph_state.py, code/langgraph_agent.py, code/main.py, code/evaluation/main.py, code/requirements.txt, and code/README.md. Verified 6/6 pytest pass (including live OpenAI API test with gpt-6.2-sol) and 37/37 sample pass (34 openai_assisted, 3 deterministic_fallback, 43 calls, 14,788 tokens, 37/37 exact match vs sample_output.csv and deterministic baseline). Deferred 500-case evaluation per instructions.
+
+Actions:
+- Created .gitignore, .env.example, code/openai_client.py, code/tests/test_openai_langgraph.py.
+- Removed code/qwen_client.py, code/tests/test_qwen_langgraph.py; uninstalled langchain-ollama and ollama from .venv.
+- Modified code/config.py, code/graph_state.py, code/langgraph_agent.py, code/main.py, code/evaluation/main.py, code/requirements.txt, code/README.md.
+- Verified live OpenAI API connectivity and structured parse on gpt-6.2-sol (without exposing OPENAI_API_KEY).
+- Ran pytest: 6 passed in 9.52s (task-376).
+- Ran 37-sample live evaluation (task-380): 132.11s, validation_errors=0, PASS=37/37, FAIL=0, modes={'openai_assisted': 34, 'deterministic_fallback': 3}, 43 OpenAI calls, 1 cache hit, 3 fallbacks, 14,788 tokens, 37/37 exact match against sample_output.csv and deterministic baseline.
+
+Context:
+tool=Antigravity
+model=Gemini 4 Hydrogen (High)
+Branch: main
+Worktree: main
+Parent Agent: none
+Files: .gitignore, .env.example, code/config.py, code/openai_client.py, code/graph_state.py, code/langgraph_agent.py, code/main.py, code/evaluation/main.py, code/requirements.txt, code/README.md, code/tests/test_openai_langgraph.py
