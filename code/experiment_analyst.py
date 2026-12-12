@@ -20,8 +20,12 @@ from models import (
     AdLimitRecord,
     DeliveryRecord,
     MarketingRequest,
+    OutcomeReportRecord,
+    SecondaryReportRecord,
     VariantScopePerformance,
+    VideoSegmentRecord,
 )
+from policies import evaluate_secondary_operator, parse_multi_slot_quotes, _PROPOSED_TEST_TRIGGERS
 
 
 MONTH_MAP = {
@@ -61,6 +65,9 @@ def analyze_completed_ab_tests(
     ctx: DatasetContext,
     req: MarketingRequest,
     deliveries: list[DeliveryRecord],
+    preloaded_outcomes: Optional[dict[tuple[str, str], OutcomeReportRecord]] = None,
+    preloaded_secondary: Optional[dict[tuple[str, str], SecondaryReportRecord]] = None,
+    preloaded_video_segments: Optional[dict[str, list[VideoSegmentRecord]]] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     """Analyze completed ab_tests <= as_of touching case deliveries."""
     deliv_ids = [d.delivery_id for d in deliveries]
@@ -70,12 +77,13 @@ def analyze_completed_ab_tests(
 
     # Collect all deliveries referenced across all arms (some arms could include deliveries in same test)
     all_test_deliv_ids = sorted({row.delivery_id for rows in ab_map.values() for row in rows})
-    deliv_by_id: dict[str, DeliveryRecord] = {}
-    if all_test_deliv_ids:
-        ph = ",".join("?" * len(all_test_deliv_ids))
+    deliv_by_id: dict[str, DeliveryRecord] = {d.delivery_id: d for d in deliveries}
+    missing_deliv_ids = [did for did in all_test_deliv_ids if did not in deliv_by_id]
+    if missing_deliv_ids:
+        ph = ",".join("?" * len(missing_deliv_ids))
         for r in ctx.conn("delivery_report").execute(
             f"SELECT * FROM delivery_report WHERE delivery_id IN ({ph}) AND delivery_date <= ?",
-            [*all_test_deliv_ids, req.as_of],
+            [*missing_deliv_ids, req.as_of],
         ):
             deliv_by_id[r["delivery_id"]] = DeliveryRecord(
                 delivery_id=r["delivery_id"],
@@ -89,9 +97,19 @@ def analyze_completed_ab_tests(
                 ad_id=r["ad_id"],
             )
 
-    out_map = get_latest_outcome_reports(ctx, all_test_deliv_ids, req.as_of)
-    sec_map = get_latest_secondary_reports(ctx, all_test_deliv_ids, req.as_of)
-    vid_map = get_video_segments(ctx, all_test_deliv_ids, req.as_of)
+    out_map = dict(preloaded_outcomes) if preloaded_outcomes else {}
+    sec_map = dict(preloaded_secondary) if preloaded_secondary else {}
+    vid_map = dict(preloaded_video_segments) if preloaded_video_segments else {}
+    uncached_dids = [
+        did for did in all_test_deliv_ids
+        if (did, req.success_event) not in out_map or (did, req.secondary_metric) not in sec_map
+    ]
+    if uncached_dids:
+        out_map.update(get_latest_outcome_reports(ctx, uncached_dids, req.as_of))
+        sec_map.update(get_latest_secondary_reports(ctx, uncached_dids, req.as_of))
+    uncached_vid_dids = [did for did in all_test_deliv_ids if did not in vid_map]
+    if uncached_vid_dids:
+        vid_map.update(get_video_segments(ctx, uncached_vid_dids, req.as_of))
 
     comparisons: list[dict[str, Any]] = []
     refs: list[dict[str, str]] = []
@@ -141,10 +159,8 @@ def analyze_completed_ab_tests(
                 den = sum(s.denominator for s in s_recs if s.denominator is not None)
                 if den > 0:
                     pct = (num / den) * 100.0
-                    passed = (
-                        pct <= req.secondary_limit_pct + 1e-9
-                        if req.secondary_operator == "<="
-                        else pct >= req.secondary_limit_pct - 1e-9
+                    passed = evaluate_secondary_operator(
+                        pct, req.secondary_operator, req.secondary_limit_pct
                     )
                     sec_str = (
                         f"{pct:.2f}% ({num}/{den}, {'passes' if passed else 'fails'} "
@@ -256,35 +272,7 @@ def _extract_held_fixed(
 
 def wants_proposed_test(question: str) -> bool:
     q = question.lower()
-    triggers = [
-        "propose",
-        "design a",
-        "design an",
-        "a/b design",
-        "sketch the",
-        "sketch a",
-        "recommend a ",
-        "recommend an ",
-        "follow-up a/b test",
-        "follow-up test",
-        "specify a follow-up",
-        "future test",
-        "next edit",
-        "what a/b test",
-        "assess a separate test",
-        "testable sentence",
-        "controlled test",
-        "opening-shot test",
-        "opening-copy test",
-        "run a meaningful",
-        "whether the balance can buy",
-        "delivery-message test",
-        "price the london video experiment",
-        "price the test",
-        "have a result by",
-        "signed test inventory",
-    ]
-    return any(t in q for t in triggers)
+    return any(t in q for t in _PROPOSED_TEST_TRIGGERS)
 
 
 def build_proposed_test(
@@ -490,26 +478,13 @@ def _evaluate_dual_slot_quote(
     rev_days = (num_words.get(m_rev.group(1).lower(), None) or int(m_rev.group(1))) if m_rev else 2
     deadline_str = _parse_date_str(req.question, year)
 
-    slots = []
-    for name, pat in [
-        ("Standard", r"Standard costs \$([0-9]+) total, needs ([0-9]+)[^0-9]*([0-9]+) available per arm[^0-9]*delivers ([0-9]+) per arm per day"),
-        ("Accelerated", r"Accelerated costs \$([0-9]+) total, needs ([0-9]+) per arm, can deliver ([0-9]+) per arm per day, and has ([0-9]+) approved"),
-    ]:
-        m = re.search(pat, reason, re.I)
-        if not m:
-            continue
-        if name == "Standard":
-            cost, need, avail_u, rate = float(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
-        else:
-            cost, need, rate, avail_u = float(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4))
-        deliv_days = math.ceil(need / rate)
-        res_d = (date.fromisoformat(start_str) + timedelta(days=deliv_days + rev_days)).isoformat() if start_str else ""
-        feasible = (
-            unallocated_usd + 1e-9 >= cost
-            and need <= avail_u
-            and (not deadline_str or res_d <= deadline_str)
-        )
-        slots.append((name, cost, need, avail_u, rate, res_d, feasible))
+    slots = parse_multi_slot_quotes(
+        reason=reason,
+        start_str=start_str,
+        rev_days=rev_days,
+        unallocated_usd=unallocated_usd,
+        deadline_str=deadline_str,
+    )
 
     feasible_slots = [s for s in slots if s[6]]
     chosen = max(feasible_slots, key=lambda s: s[2]) if feasible_slots else (slots[-1] if slots else None)

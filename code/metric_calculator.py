@@ -23,6 +23,7 @@ from models import (
     SecondaryReportRecord,
     VariantScopePerformance,
 )
+from policies import evaluate_secondary_operator
 
 
 def parse_question_contributions(question: str) -> dict[str, float]:
@@ -41,16 +42,36 @@ def compute_case_performances(
     ctx: DatasetContext,
     req: MarketingRequest,
     scopes: list[ScopeRecord],
+    preloaded_deliveries: Optional[list[DeliveryRecord]] = None,
+    preloaded_outcomes: Optional[dict[tuple[str, str], OutcomeReportRecord]] = None,
+    preloaded_secondary: Optional[dict[tuple[str, str], SecondaryReportRecord]] = None,
+    preloaded_limits: Optional[dict[tuple[str, str], AdLimitRecord]] = None,
 ) -> list[VariantScopePerformance]:
     """Build performance metrics for every (ad_id, scope_id) delivered by as_of."""
     scope_by_id = {s.scope_id: s for s in scopes}
     scope_ids = [s.scope_id for s in scopes]
-    deliveries = get_deliveries_for_scopes(ctx, scope_ids, req.as_of)
+    deliveries = (
+        preloaded_deliveries
+        if preloaded_deliveries is not None
+        else get_deliveries_for_scopes(ctx, scope_ids, req.as_of)
+    )
     deliv_ids = [d.delivery_id for d in deliveries]
 
-    outcome_map = get_latest_outcome_reports(ctx, deliv_ids, req.as_of)
-    sec_map = get_latest_secondary_reports(ctx, deliv_ids, req.as_of)
-    limit_map = get_latest_ad_limits(ctx, scope_ids, req.as_of)
+    outcome_map = (
+        preloaded_outcomes
+        if preloaded_outcomes is not None
+        else get_latest_outcome_reports(ctx, deliv_ids, req.as_of)
+    )
+    sec_map = (
+        preloaded_secondary
+        if preloaded_secondary is not None
+        else get_latest_secondary_reports(ctx, deliv_ids, req.as_of)
+    )
+    limit_map = (
+        preloaded_limits
+        if preloaded_limits is not None
+        else get_latest_ad_limits(ctx, scope_ids, req.as_of)
+    )
     q_contribs = parse_question_contributions(req.question)
     is_full_budget_alt = "reservations are full-budget alternatives" in req.question.lower()
 
@@ -140,10 +161,10 @@ def compute_case_performances(
             else:
                 sec_val = round((sec_num / sec_den) * 100.0, 2)
                 sec_status = "confirmed"
-                if req.secondary_operator == "<=":
-                    meets_limit = sec_val <= req.secondary_limit_pct + 1e-9
-                elif req.secondary_operator == ">=":
-                    meets_limit = sec_val >= req.secondary_limit_pct - 1e-9
+                if req.secondary_operator in {"<=", "<", ">=", ">"}:
+                    meets_limit = evaluate_secondary_operator(
+                        sec_val, req.secondary_operator, req.secondary_limit_pct
+                    )
 
         # Creative eligibility check (signed trafficking handoff, placement approval, 0 cap)
         creative_ok, creative_disq = evaluate_creative_eligibility(ad, ad_lim, req.question)

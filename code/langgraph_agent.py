@@ -1,7 +1,8 @@
-"""Minimal LangGraph workflow orchestrating OpenAI understanding + deterministic decision nodes."""
+"""LangGraph workflow orchestrating grounded LLM reasoning + deterministic decision core."""
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from langgraph.graph import END, StateGraph
@@ -16,21 +17,31 @@ from decision_engine import (
     _clean_num,
     _inspect_reference_delivery,
 )
-from evidence_resolver import get_case_scopes
+from evidence_resolver import (
+    get_case_scopes,
+    get_deliveries_for_scopes,
+    get_latest_ad_limits,
+    get_latest_outcome_reports,
+    get_latest_secondary_reports,
+    get_video_segments,
+)
 from experiment_analyst import analyze_completed_ab_tests, build_proposed_test
 from graph_state import AgentState
 from metric_calculator import compute_case_performances
 from models import MarketingRequest
-from openai_client import OpenAIClient, deterministic_understanding_fallback
+from openai_client import StructuredLLMProvider, deterministic_understanding_fallback
+from policies import extract_request_policy
 from validator import validate_case_row
 
 
-def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
-    """Compile a clean 8-node LangGraph workflow around existing deterministic modules."""
+def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider):
+    """Compile the 8-node LangGraph workflow with zero duplicate SQLite queries and full observability."""
 
     def request_understanding_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         req = state.request
         brief = ctx.briefs.get(req.campaign_id)
+        policy_profile = extract_request_policy(req)
         parsed, status, tok = llm_client.understand_request(req)
         mode = (
             "openai_assisted"
@@ -44,16 +55,21 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
         merged_tok = dict(state.token_usage)
         for k, v in tok.items():
             merged_tok[k] = merged_tok.get(k, 0) + v
+        timings = dict(state.node_timings_ms)
+        timings["request_understanding"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "brief": brief,
+            "policy_profile": policy_profile,
             "request_understanding": parsed,
             "llm_status": status,
             "decision_mode": mode,
             "token_usage": merged_tok,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "request_understanding"],
         }
 
     def fallback_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         req = state.request
         understanding = state.request_understanding or deterministic_understanding_fallback(req)
         updates: dict[str, Any] = {
@@ -63,81 +79,150 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
         }
         if state.decision_mode != "deterministic_only":
             updates["decision_mode"] = "deterministic_fallback"
+        # Post-validation recovery path (distinct from initial fast-path routing)
         if state.output_row and state.base_rationale:
             reverted = dict(state.output_row)
             reverted["rationale"] = state.base_rationale
             updates["final_rationale"] = state.base_rationale
             updates["output_row"] = reverted
-            updates["validation_errors"] = validate_case_row(ctx, req, reverted)
+            updates["recovery_attempted"] = True
+            updates["validation_errors"] = validate_case_row(
+                ctx,
+                req,
+                reverted,
+                preloaded_scopes=state.scopes if "evidence_retrieval" in state.node_history else None,
+                preloaded_limits=state.resolved_ad_limits if "evidence_retrieval" in state.node_history else None,
+            )
+        timings = dict(state.node_timings_ms)
+        timings["fallback"] = round((time.perf_counter() - t0) * 1000.0, 3)
+        updates["node_timings_ms"] = timings
         return updates
 
     def evidence_retrieval_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         req = state.request
         scopes = get_case_scopes(ctx, req.case_id)
+        scope_ids = [s.scope_id for s in scopes]
+        deliveries = get_deliveries_for_scopes(ctx, scope_ids, req.as_of)
+        deliv_ids = [d.delivery_id for d in deliveries]
+        resolved_outcomes = get_latest_outcome_reports(ctx, deliv_ids, req.as_of)
+        resolved_secondary = get_latest_secondary_reports(ctx, deliv_ids, req.as_of)
+        resolved_ad_limits = get_latest_ad_limits(ctx, scope_ids, req.as_of)
+        resolved_video_segments = (
+            get_video_segments(ctx, deliv_ids, req.as_of)
+            if (state.policy_profile and state.policy_profile.wants_video_timestamp)
+            else {}
+        )
         ref_deliv = _inspect_reference_delivery(ctx, req)
+        timings = dict(state.node_timings_ms)
+        timings["evidence_retrieval"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "scopes": scopes,
+            "deliveries": deliveries,
+            "resolved_outcomes": resolved_outcomes,
+            "resolved_secondary": resolved_secondary,
+            "resolved_ad_limits": resolved_ad_limits,
+            "resolved_video_segments": resolved_video_segments,
             "ref_deliv_info": ref_deliv,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "evidence_retrieval"],
         }
 
     def performance_analysis_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         req = state.request
-        perfs = compute_case_performances(ctx, req, state.scopes)
-        deliveries = [d for p in perfs for d in p.deliveries]
+        perfs = compute_case_performances(
+            ctx,
+            req,
+            state.scopes,
+            preloaded_deliveries=state.deliveries,
+            preloaded_outcomes=state.resolved_outcomes,
+            preloaded_secondary=state.resolved_secondary,
+            preloaded_limits=state.resolved_ad_limits,
+        )
         media_inspections: dict[str, dict[str, Any]] = {}
         for p in perfs:
             if p.scope.eligible == 1:
                 for mp in p.ad.media_paths:
                     if mp not in media_inspections:
                         media_inspections[mp] = inspect_media_file(str(ctx.dataset_dir), mp)
+        timings = dict(state.node_timings_ms)
+        timings["performance_analysis"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "perfs": perfs,
-            "deliveries": deliveries,
             "media_inspections": media_inspections,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "performance_analysis"],
         }
 
     def decision_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         allocations, unallocated_usd, alloc_notes = _allocate_budget(state.request, state.perfs)
+        timings = dict(state.node_timings_ms)
+        timings["decision"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "allocations": allocations,
             "unallocated_budget_usd": float(unallocated_usd),
             "alloc_notes": alloc_notes,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "decision"],
         }
 
     def creative_analysis_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         req = state.request
         crecs, crefs = _build_creative_recommendations(
-            ctx, req, state.perfs, state.allocations, state.media_inspections
+            ctx,
+            req,
+            state.perfs,
+            state.allocations,
+            state.media_inspections,
+            policy=state.policy_profile,
+            preloaded_video_segments=state.resolved_video_segments or None,
         )
         cexp = None
         tok_update = dict(state.token_usage)
+        evidence_packet = ""
         if crecs:
             rec0 = crecs[0]
-            verified_fact = (
+            alloc_summary = ", ".join(
+                f"{a['ad_variant_id']}={a['allocation_usd']}" for a in state.allocations
+            ) or "none"
+            evidence_packet = (
                 f"ad_variant_id={rec0.get('ad_variant_id')}; element={rec0.get('element')}; "
                 f"reference={rec0.get('reference')}; proposed_change={rec0.get('proposed_change')}; "
-                f"reason={rec0.get('reason')}; source_id={rec0.get('source_id')}"
+                f"reason={rec0.get('reason')}; source_id={rec0.get('source_id')}; "
+                f"allocations={alloc_summary}; unallocated=${state.unallocated_budget_usd:g}"
             )
-            cexp, c_status, c_tok = llm_client.refine_creative_explanation(req, crecs, verified_fact)
+            cexp, c_status, c_tok = llm_client.refine_creative_explanation(req, crecs, evidence_packet)
             for k, v in c_tok.items():
                 tok_update[k] = tok_update.get(k, 0) + v
             if c_status in {"openai_ok", "openai_cached"} and cexp is not None:
                 crecs = [dict(c) for c in crecs]
                 crecs[0]["reason"] = f"{crecs[0].get('reason', '')} {cexp.creative_interpretation}".strip()
+        timings = dict(state.node_timings_ms)
+        timings["creative_analysis"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "creative_recommendations": crecs,
             "creative_refs": crefs,
             "creative_explanation": cexp,
+            "evidence_packet": evidence_packet,
             "token_usage": tok_update,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "creative_analysis"],
         }
 
     def experiment_analysis_node(state: AgentState) -> dict[str, Any]:
+        t0 = time.perf_counter()
         req = state.request
-        analyzed, ab_refs = analyze_completed_ab_tests(ctx, req, state.deliveries)
+        analyzed, ab_refs = analyze_completed_ab_tests(
+            ctx,
+            req,
+            state.deliveries,
+            preloaded_outcomes=state.resolved_outcomes,
+            preloaded_secondary=state.resolved_secondary,
+            preloaded_video_segments=state.resolved_video_segments or None,
+        )
         base_ad_id = (
             state.allocations[0]["ad_variant_id"]
             if state.allocations
@@ -199,6 +284,8 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
             "evidence_refs_json": evidence_refs,
             "rationale": final_rationale,
         }
+        timings = dict(state.node_timings_ms)
+        timings["experiment_analysis"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "analyzed_comparisons": analyzed,
             "ab_refs": ab_refs,
@@ -208,13 +295,25 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
             "base_rationale": base_rationale,
             "final_rationale": final_rationale,
             "output_row": row,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "experiment_analysis"],
         }
 
     def validation_node(state: AgentState) -> dict[str, Any]:
-        errs = validate_case_row(ctx, state.request, state.output_row)
+        t0 = time.perf_counter()
+        has_ev = "evidence_retrieval" in state.node_history
+        errs = validate_case_row(
+            ctx,
+            state.request,
+            state.output_row,
+            preloaded_scopes=state.scopes if has_ev else None,
+            preloaded_limits=state.resolved_ad_limits if has_ev else None,
+        )
+        timings = dict(state.node_timings_ms)
+        timings["validation"] = round((time.perf_counter() - t0) * 1000.0, 3)
         return {
             "validation_errors": errs,
+            "node_timings_ms": timings,
             "node_history": [*state.node_history, "validation"],
         }
 
@@ -224,7 +323,7 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: OpenAIClient):
         return "fallback"
 
     def route_after_validation(state: AgentState) -> str:
-        if state.validation_errors and not state.fallback_applied:
+        if state.validation_errors and not state.recovery_attempted:
             return "fallback"
         return END
 
@@ -269,12 +368,19 @@ def run_langgraph_case(compiled_graph: Any, req: MarketingRequest) -> tuple[dict
         "decision_mode": final_state.get("decision_mode"),
         "llm_status": final_state.get("llm_status"),
         "fallback_applied": final_state.get("fallback_applied"),
+        "recovery_attempted": final_state.get("recovery_attempted"),
+        "policy_profile": (
+            final_state["policy_profile"].model_dump()
+            if final_state.get("policy_profile")
+            else None
+        ),
         "request_understanding": (
             final_state["request_understanding"].model_dump()
             if final_state.get("request_understanding")
             else None
         ),
         "node_history": final_state.get("node_history", []),
+        "node_timings_ms": final_state.get("node_timings_ms", {}),
         "token_usage": final_state.get("token_usage", {}),
         "scopes_total": len(final_state.get("scopes", [])),
         "scopes_eligible": sum(1 for s in final_state.get("scopes", []) if s.eligible == 1),

@@ -362,6 +362,47 @@ def evaluate_creative_eligibility(
         if "visibility" in ad_limit.reason.lower() and "visibility" not in " ".join(ad.media_paths):
             return False, "Artwork does not match signed visibility slot."
 
+    # 4. Generalized metadata/copy/CTA/media requirement matcher for unseen creatives
+    return _match_general_creative_requirement(ad, ad_limit, question)
+
+
+def _match_general_creative_requirement(
+    ad: AdRecord,
+    ad_limit: Optional[AdLimitRecord],
+    question: str,
+) -> tuple[bool, Optional[str]]:
+    """Evaluate general creative constraints (CTA, format, max video duration, required/forbidden phrases) on unseen ads."""
+    constraint_src = " ".join(
+        p for p in [ad_limit.reason if ad_limit else "", question] if p
+    ).lower()
+    if not constraint_src:
+        return True, None
+
+    # Explicit CTA requirement: "requires cta 'Shop Now'" or "must use cta 'Book Now'"
+    m_cta = re.search(r"(?:requires|must use)\s+cta\s+['\"]([^'\"]+)['\"]", constraint_src, re.I)
+    if m_cta:
+        req_cta = m_cta.group(1).strip().lower()
+        if ad.cta.strip().lower() != req_cta:
+            return False, f"Ad CTA '{ad.cta}' does not match required CTA '{m_cta.group(1)}'."
+
+    # Explicit format requirement: "single image only" vs "carousel" vs "video"
+    if "single image only" in constraint_src and len(ad.media_paths) != 1:
+        return False, f"Requires single image only, but ad has {len(ad.media_paths)} media asset(s)."
+    if "video only" in constraint_src and not any(mp.lower().endswith(".mp4") for mp in ad.media_paths):
+        return False, "Placement requires video (.mp4) creative asset."
+
+    # Forbidden phrase in copy: "cannot mention 'xyz'" / "must not mention 'xyz'"
+    for m_forbid in re.finditer(r"(?:cannot|must not|never)\s+mention\s+['\"]([^'\"]+)['\"]", constraint_src, re.I):
+        phrase = m_forbid.group(1).strip().lower()
+        if phrase and phrase in ad.ad_copy.lower():
+            return False, f"Ad copy mentions forbidden phrase '{m_forbid.group(1)}'."
+
+    # Required phrase in copy: "must include 'xyz'"
+    for m_req in re.finditer(r"must\s+include\s+['\"]([^'\"]+)['\"]", constraint_src, re.I):
+        phrase = m_req.group(1).strip().lower()
+        if phrase and phrase not in (ad.ad_copy + " " + ad.cta).lower():
+            return False, f"Ad copy/CTA missing required phrase '{m_req.group(1)}'."
+
     return True, None
 
 

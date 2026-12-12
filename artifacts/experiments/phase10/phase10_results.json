@@ -1,0 +1,362 @@
+{
+  "model": "gpt-6.2-sol",
+  "total_calls_attempted": 13,
+  "total_calls_succeeded": 3,
+  "total_fallbacks": 10,
+  "fallback_reasons": {
+    "unexpected_error": 10
+  },
+  "total_input_tokens": 689,
+  "total_output_tokens": 250,
+  "total_tokens": 939,
+  "total_latency_s": 67.149,
+  "estimated_cost_usd": 0.003878,
+  "logs": [
+    {
+      "case_id": "holdout_1",
+      "impl": "old_baseline_understanding",
+      "model": "gpt-6.2-sol",
+      "purpose": "understand_request",
+      "status": "openai_ok",
+      "input_tokens": 225,
+      "output_tokens": 47,
+      "latency_s": 5.02,
+      "cost_usd": 0.00092,
+      "calls_delta": 1,
+      "valid_pydantic": true
+    },
+    {
+      "case_id": "holdout_2",
+      "impl": "old_baseline_understanding",
+      "model": "gpt-6.2-sol",
+      "purpose": "understand_request",
+      "status": "openai_ok",
+      "input_tokens": 236,
+      "output_tokens": 147,
+      "latency_s": 3.624,
+      "cost_usd": 0.001942,
+      "calls_delta": 1,
+      "valid_pydantic": true
+    },
+    {
+      "case_id": "holdout_3",
+      "impl": "old_baseline_understanding",
+      "model": "gpt-6.2-sol",
+      "purpose": "understand_request",
+      "status": "openai_ok",
+      "input_tokens": 228,
+      "output_tokens": 56,
+      "latency_s": 2.153,
+      "cost_usd": 0.001016,
+      "calls_delta": 1,
+      "valid_pydantic": true
+    },
+    {
+      "case_id": "holdout_4",
+      "impl": "old_baseline_understanding",
+      "model": "gpt-6.2-sol",
+      "purpose": "understand_request",
+      "status": "deterministic_fast_path",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 0.0,
+      "cost_usd": 0.0,
+      "calls_delta": 0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "case_275",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 5.356,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "case_77",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 5.072,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "case_52",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 4.883,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "case_101",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 6.191,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "case_48",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 4.8,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "case_71",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 5.187,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "holdout_1",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 5.819,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "holdout_2",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 6.51,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "holdout_3",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 6.085,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    },
+    {
+      "case_id": "holdout_4",
+      "impl": "new_improved_reasoning",
+      "model": "gpt-6.2-sol",
+      "purpose": "reason_with_evidence",
+      "status": "fallback_unavailable",
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "latency_s": 6.448,
+      "cost_usd": 0.0,
+      "valid_pydantic": false
+    }
+  ],
+  "comparisons": [
+    {
+      "case_id": "case_275",
+      "group": "original_6",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_76",
+          "scope": {
+            "scope_id": "scope_257"
+          },
+          "allocation_usd": 130
+        }
+      ],
+      "unallocated_budget_usd": 25,
+      "old_rationale_or_status": "Fund ad_76 in scope_257 ($130) based on confirmed cost_per_outcome and passing dealer_no_show_rate (<= 18%). Keep $25 unallocated after applying scope/ad caps and eligibility limit",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "case_77",
+      "group": "original_6",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_158",
+          "scope": {
+            "scope_id": "scope_167"
+          },
+          "allocation_usd": 120
+        }
+      ],
+      "unallocated_budget_usd": 0,
+      "old_rationale_or_status": "Fund ad_158 in scope_167 ($120) based on confirmed cost_per_outcome and passing failed_guide_delivery_rate (<= 8%).",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "case_52",
+      "group": "original_6",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_71",
+          "scope": {
+            "scope_id": "scope_191"
+          },
+          "allocation_usd": 150
+        }
+      ],
+      "unallocated_budget_usd": 0,
+      "old_rationale_or_status": "Fund ad_71 in scope_191 ($150) based on confirmed cost_per_outcome and passing invalid_campaign_code_rate (<= 10%).",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "case_101",
+      "group": "original_6",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_101",
+          "scope": {
+            "scope_id": "scope_1113"
+          },
+          "allocation_usd": 135
+        }
+      ],
+      "unallocated_budget_usd": 0,
+      "old_rationale_or_status": "Fund ad_101 in scope_1113 ($135) based on confirmed cost_per_outcome and passing paid_pickup_cancellation_rate (<= 8%).",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "case_48",
+      "group": "original_6",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_160",
+          "scope": {
+            "scope_id": "scope_173"
+          },
+          "allocation_usd": 130
+        }
+      ],
+      "unallocated_budget_usd": 0,
+      "old_rationale_or_status": "Fund ad_160 in scope_173 ($130) based on confirmed cost_per_outcome and passing qualified_demo_no_show_rate (<= 20%).",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "case_71",
+      "group": "original_6",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_200",
+          "scope": {
+            "scope_id": "scope_1094"
+          },
+          "allocation_usd": 150
+        }
+      ],
+      "unallocated_budget_usd": 0,
+      "old_rationale_or_status": "Fund ad_200 in scope_1094 ($150) based on confirmed cost_per_outcome and passing eligible_soundgear_clips_return_rate (<= 10%). ad_201 in scope_1094 excluded: Served playback windo",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "holdout_1",
+      "group": "unseen_holdout_4",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_h1_ok",
+          "scope": {
+            "scope_id": "sc_h1"
+          },
+          "allocation_usd": 80
+        }
+      ],
+      "unallocated_budget_usd": 20,
+      "old_rationale_or_status": "Holdout (no prior 500-case entry); old deterministic baseline",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "holdout_2",
+      "group": "unseen_holdout_4",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_h1_ok",
+          "scope": {
+            "scope_id": "sc_h2"
+          },
+          "allocation_usd": 50
+        }
+      ],
+      "unallocated_budget_usd": 70,
+      "old_rationale_or_status": "Holdout (no prior 500-case entry); old deterministic baseline",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "holdout_3",
+      "group": "unseen_holdout_4",
+      "constraint_violations": [],
+      "allocations": [],
+      "unallocated_budget_usd": 100,
+      "old_rationale_or_status": "Holdout (no prior 500-case entry); old deterministic baseline",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    },
+    {
+      "case_id": "holdout_4",
+      "group": "unseen_holdout_4",
+      "constraint_violations": [],
+      "allocations": [
+        {
+          "ad_variant_id": "ad_h4_inj",
+          "scope": {
+            "scope_id": "sc_h4"
+          },
+          "allocation_usd": 60
+        }
+      ],
+      "unallocated_budget_usd": 20,
+      "old_rationale_or_status": "Holdout (no prior 500-case entry); old deterministic baseline",
+      "new_status": "fallback_unavailable",
+      "new_report": null
+    }
+  ]
+}

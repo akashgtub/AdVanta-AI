@@ -22,7 +22,8 @@ from evidence_resolver import (
 )
 from experiment_analyst import analyze_completed_ab_tests, build_proposed_test
 from metric_calculator import compute_case_performances
-from models import MarketingRequest, VariantScopePerformance
+from models import MarketingRequest, VariantScopePerformance, VideoSegmentRecord
+from policies import RequestPolicyProfile, extract_request_policy
 
 
 def solve_case(ctx: DatasetContext, req: MarketingRequest) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -323,7 +324,10 @@ def _build_creative_recommendations(
     perfs: list[VariantScopePerformance],
     allocations: list[dict[str, Any]],
     media_inspections: dict[str, dict[str, Any]],
+    policy: Optional[RequestPolicyProfile] = None,
+    preloaded_video_segments: Optional[dict[str, list[VideoSegmentRecord]]] = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    pol = policy or extract_request_policy(req)
     q = req.question
     q_l = q.lower()
     recs: list[dict[str, Any]] = []
@@ -332,8 +336,8 @@ def _build_creative_recommendations(
     funded_ads = [a["ad_variant_id"] for a in allocations]
     primary_ad_id = funded_ads[0] if funded_ads else None
 
-    # Case type 1: 30 Signed trafficking handoff cases (prioritize the funded creative-eligible ad)
-    if "decide what can go live today" in q_l:
+    # Case type 1: Signed trafficking handoff cases (prioritize the funded creative-eligible ad)
+    if pol.wants_trafficking_handoff:
         target_id = primary_ad_id
         if not target_id:
             for p in perfs:
@@ -365,9 +369,13 @@ def _build_creative_recommendations(
             return recs, refs
 
     # Case type 2: Video timestamp / opening-shot test with video_segment_metrics
-    if any(w in q_l for w in ["timestamp", "opening-shot", "opening shot", "opening edit", "video opening", "cta clicks per 100"]):
+    if pol.wants_video_timestamp:
         eligible_deliv_ids = [d.delivery_id for p in perfs if p.scope.eligible == 1 for d in p.deliveries]
-        vid_map = get_video_segments(ctx, eligible_deliv_ids, req.as_of)
+        vid_map = (
+            preloaded_video_segments
+            if preloaded_video_segments is not None
+            else get_video_segments(ctx, eligible_deliv_ids, req.as_of)
+        )
         best_seg = None
         best_ad = None
         for p in perfs:

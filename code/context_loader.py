@@ -7,10 +7,22 @@ import glob
 import os
 import re
 import sqlite3
+from datetime import date
 from pathlib import Path
 from typing import Optional
 
 from models import AdRecord, CampaignBrief, MarketingRequest
+
+
+def is_valid_iso_date(value: str) -> bool:
+    """Return True if value is a valid YYYY-MM-DD calendar date."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+        return False
+    try:
+        date.fromisoformat(value.strip())
+        return True
+    except ValueError:
+        return False
 
 
 class DatasetContext:
@@ -39,26 +51,33 @@ class DatasetContext:
         path = self.dataset_dir / filename
         out: list[MarketingRequest] = []
         with open(path, newline="", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
+            for idx, row in enumerate(csv.DictReader(f), start=1):
+                cid = (row.get("case_id") or "").strip()
+                as_of = (row.get("as_of") or "").strip()
+                if not cid or not is_valid_iso_date(as_of):
+                    raise ValueError(f"Malformed request row {idx}: invalid case_id={cid!r} or as_of={as_of!r}")
+                try:
+                    budget_usd = float(row["budget_usd"])
+                    sec_limit = float(row["secondary_limit_pct"])
+                    out_val = float(row["outcome_value_usd"]) if row["outcome_value_usd"] != "" else None
+                    inc_val = float(row["incentive_cost_usd"]) if row["incentive_cost_usd"] != "" else None
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise ValueError(f"Malformed numeric/required field in {cid}: {exc}") from exc
                 out.append(
                     MarketingRequest(
-                        case_id=row["case_id"],
+                        case_id=cid,
                         campaign_id=row["campaign_id"],
                         question=row["question"],
-                        as_of=row["as_of"],
+                        as_of=as_of,
                         decision_deadline=row["decision_deadline"],
-                        budget_usd=float(row["budget_usd"]),
+                        budget_usd=budget_usd,
                         objective=row["objective"],
                         success_event=row["success_event"],
-                        outcome_value_usd=float(row["outcome_value_usd"])
-                        if row["outcome_value_usd"] != ""
-                        else None,
-                        incentive_cost_usd=float(row["incentive_cost_usd"])
-                        if row["incentive_cost_usd"] != ""
-                        else None,
+                        outcome_value_usd=out_val,
+                        incentive_cost_usd=inc_val,
                         secondary_metric=row["secondary_metric"],
                         secondary_operator=row["secondary_operator"],
-                        secondary_limit_pct=float(row["secondary_limit_pct"]),
+                        secondary_limit_pct=sec_limit,
                     )
                 )
         return out

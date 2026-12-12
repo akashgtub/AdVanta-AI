@@ -37,11 +37,18 @@ def validate_case_row(
     ctx: DatasetContext,
     req: MarketingRequest,
     row: dict[str, Any],
+    preloaded_scopes: list[Any] | None = None,
+    preloaded_limits: dict[tuple[str, str], Any] | None = None,
 ) -> list[str]:
     """Return list of validation errors for a single serialized/structured row."""
     errors: list[str] = []
-    scopes = {s.scope_id: s for s in get_case_scopes(ctx, req.case_id)}
-    ad_limits = get_latest_ad_limits(ctx, list(scopes.keys()), req.as_of)
+    scope_list = preloaded_scopes if preloaded_scopes is not None else get_case_scopes(ctx, req.case_id)
+    scopes = {s.scope_id: s for s in scope_list}
+    ad_limits = (
+        preloaded_limits
+        if preloaded_limits is not None
+        else get_latest_ad_limits(ctx, list(scopes.keys()), req.as_of)
+    )
 
     allocs = row["allocations_json"]
     unalloc = float(row["unallocated_budget_usd"])
