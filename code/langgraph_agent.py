@@ -33,6 +33,7 @@ from metric_calculator import compute_case_performances
 from models import MarketingRequest
 from openai_client import StructuredLLMProvider, deterministic_understanding_fallback
 from policies import extract_request_policy
+from strategic_engine import build_strategic_summary
 from validator import validate_case_row
 
 
@@ -295,6 +296,21 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
             unallocated_usd=state.unallocated_budget_usd,
             comparisons=comparisons,
         )
+        strat = build_strategic_summary(
+            req=req,
+            perfs=state.perfs,
+            allocations=state.allocations,
+            unallocated_usd=state.unallocated_budget_usd,
+            evidence_refs=evidence_refs,
+            validation_errors=[],
+        )
+        intel_ctx = {
+            "calibrated_confidence": intel_brief.calibrated_confidence,
+            "campaign_diagnosis": intel_brief.campaign_diagnosis,
+            "risks": [r.model_dump() for r in intel_brief.risks],
+            "statistical_status": strat["statistical_reliability"]["status"],
+            "optimization_status": strat["constrained_optimization"]["status"],
+        }
         pkt = build_canonical_evidence_registry(
             req=req,
             perfs=state.perfs,
@@ -303,6 +319,7 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
             creative_recs=state.creative_recommendations,
             comparisons=comparisons,
             evidence_refs=evidence_refs,
+            intelligence_context=intel_ctx,
         )
         return {
             "analyzed_comparisons": analyzed,
@@ -314,6 +331,7 @@ def build_marketing_graph(ctx: DatasetContext, llm_client: StructuredLLMProvider
             "final_rationale": final_rationale,
             "output_row": row,
             "decision_intelligence": intel_brief.model_dump(),
+            "strategic_summary": strat,
             "evidence_packet": pkt.compact_text,
             "node_timings_ms": timings,
             "node_history": [*state.node_history, "experiment_analysis"],
@@ -478,6 +496,7 @@ def run_langgraph_case(compiled_graph: Any, req: MarketingRequest) -> tuple[dict
             else None
         ),
         "decision_intelligence": final_state.get("decision_intelligence"),
+        "strategic_summary": final_state.get("strategic_summary"),
         "grounded_reasoning": (
             final_state["grounded_reasoning"].model_dump()
             if final_state.get("grounded_reasoning")

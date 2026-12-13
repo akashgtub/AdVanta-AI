@@ -1,0 +1,57 @@
+{
+  "project": "HackerRank Orchestrator",
+  "audit_type": "final_pre_submission",
+  "overall_status": "PARTIAL",
+  "project_structure": {
+    "status": "PASS",
+    "issues": []
+  },
+  "deterministic_evaluation": {
+    "status": "PASS",
+    "total": 500,
+    "passed": 500,
+    "failed": 0,
+    "skipped": 0
+  },
+  "openai_integration": {
+    "status": "NOT_VERIFIED_LIVE",
+    "configured": true,
+    "live_execution_verified": false,
+    "fallback_used": true,
+    "details": "test_live_openai_connectivity_and_structured_output was SKIPPED; deterministic fallback and offline mocked tests pass."
+  },
+  "test_suite": {
+    "status": "PASS",
+    "total": 62,
+    "passed": 61,
+    "failed": 0,
+    "skipped": 1,
+    "deselected": 1
+  },
+  "end_to_end": {
+    "deterministic_mode": "PASS (500/500, 0 parity diffs, 0 validation errors)",
+    "openai_mode": "SKIPPED (live test skipped)"
+  },
+  "submission_artifacts": {
+    "status": "PASS",
+    "output_csv": "VALID (8 columns, 500 rows)",
+    "code_zip": "VALID (testzip=None, 25 files, 0 secrets)",
+    "chat_transcript_zip": "VALID (testzip=None, 2 files, 0 secrets)"
+  },
+  "security": {
+    "status": "PASS",
+    "issues": []
+  },
+  "protected_artifacts": {
+    "status": "PASS",
+    "hashes_unchanged": true
+  },
+  "blockers": [],
+  "warnings": [
+    "Live OpenAI API execution was not verified in this session (test_live_openai_connectivity_and_structured_output SKIPPED).",
+    "code.zip reflects the validated baseline and has not been regenerated with Phase 8.6 local improvements."
+  ],
+  "recommendations": [
+    "Submit the validated output.csv, code.zip, and chat_transcript.zip as-is, or explicitly approve regenerating code.zip if Phase 8.6 changes should be included."
+  ]
+}

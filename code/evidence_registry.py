@@ -51,6 +51,7 @@ def build_canonical_evidence_registry(
     creative_recs: list[dict[str, Any]],
     comparisons: list[dict[str, Any]],
     evidence_refs: list[dict[str, str]],
+    intelligence_context: Optional[dict[str, Any]] = None,
     max_chars: int = 5500,
 ) -> CanonicalEvidencePacket:
     """Build a complete, provenance-preserving packet without silent ID truncation."""
@@ -119,6 +120,7 @@ def build_canonical_evidence_registry(
         "derived_metrics": derived_metrics,
         "creative_recommendations": creative_recs,
         "comparisons": comparisons,
+        "intelligence_context": intelligence_context or {},
         "evidence_records": records,
     }
     compact = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
